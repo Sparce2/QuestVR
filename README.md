@@ -1,1 +1,56 @@
-# QuestVR
+# QuestVR: navegador em VR para ZEISS VR One Plus
+
+## Stack
+Kotlin nativo + OpenGL ES 2.0 + Android WebView, sem bibliotecas externas.
+
+| Opção | Prós | Contras |
+|---|---|---|
+| **Kotlin + OpenGL (este projeto)** | WebView nativa vira textura; APK pequeno; controle total | Distorção e tracking são nossos |
+| Kotlin + Cardboard SDK (NDK) | Distorção e tracking do Google; perfil por QR code | Exige C++/JNI |
+| Unity + plugin de WebView | Cenas 3D fáceis | WebView em textura depende de plugin de terceiros; app mais pesado |
+
+Evolução recomendada: se a calibração manual não ficar boa, trocar a lente e o
+tracking pelo Cardboard SDK (https://github.com/googlevr/cardboard).
+
+## Arquitetura
+    Sensores -> HeadTracker -> VrRenderer (thread GL)
+    WebView -> WebPanelHost -> SurfaceTexture -> painel curvo
+    VrRenderer: céu + painéis + cursor -> textura por olho -> distorção -> tela
+
+| Arquivo | Função |
+|---|---|
+| MainActivity.kt | tela imersiva, toque, gamepad |
+| HeadTracker.kt | vetor de rotação + predição pelo giroscópio |
+| VrRenderer.kt | cena, olhar fixo, ações, estéreo |
+| WebPanelHost.kt | navegador e injeção de cliques e texto |
+| Panel.kt / Ui.kt | painéis curvos, ícones, dock, teclado |
+| Shaders.kt / Gl.kt | céu 360°, vidro fosco, lentes |
+
+## Como compilar
+1. Android Studio: File > Open > pasta `QuestVR`, aguarde o Gradle sincronizar.
+2. Ative a Depuração USB no celular e clique em Run.
+
+Sem Android Studio: envie o conteúdo desta pasta para um repositório no GitHub
+(inclusive `.github`). A aba Actions gera o APK para baixar.
+
+## Uso
+- Olhar fixo: 1,3 s nos botões, 2 s na página (o ícone do olho desliga).
+- Toque curto na tela: clicar. Toque longo: recentralizar.
+- Gamepad: A clicar, B voltar, Y centrar, X teclado, Start teatro,
+  L1/R1 histórico, direcional ou analógico rola.
+- Barra de endereço: olhe para ela e digite no teclado virtual.
+- Campo dentro de um site: clique nele e depois abra o teclado pelo dock.
+
+## Calibração para o VR One Plus
+No dock: **L−/L+** move o centro das lentes (ajuste até não ver imagem dupla);
+**D−/D+** muda a distorção (ajuste até as bordas dos painéis parecerem naturais).
+Os valores ficam salvos. São pontos de partida genéricos, não medidas oficiais
+da ZEISS. `screenToLensMm`, `k1`, `k2` e `eyeTan` estão em VrRenderer.kt.
+
+## Limitações conhecidas
+- Vídeo HTML5 pode aparecer preto em alguns aparelhos, e o botão de tela cheia
+  do próprio site não é tratado. Use o modo teatro.
+- Conteúdo protegido por DRM não deve funcionar.
+- O teclado virtual não digita dentro de iframes de outro domínio.
+- O desfoque de vidro é do cenário, não dos painéis que estão atrás.
+- Exige giroscópio. Sem chromatic aberration correction.
