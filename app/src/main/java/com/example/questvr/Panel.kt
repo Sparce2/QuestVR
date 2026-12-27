@@ -3,6 +3,8 @@ package com.example.questvr
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -15,39 +17,56 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-class Button(val id: String, val rect: RectF, val label: String = "", val icon: String = "")
+class Button(
+    val id: String, val rect: RectF, val label: String = "", val icon: String = "",
+    val sub: String = "", val color: Int = 0, val repeat: Boolean = false
+)
 
 class Hit(val panel: Panel, val u: Float, val v: Float, val distance: Float, val button: Button?)
 
 /** Painel curvo: um pedaço de cilindro centrado no usuário. */
 class Panel(
     val pw: Int, val ph: Int,
-    private val widthDeg: Float, private val centerY: Float,
-    private val radius: Float = 3f, val isWeb: Boolean = false
+    private val widthDeg: Float, private val baseY: Float,
+    private val baseRadius: Float = 3f, val isWeb: Boolean = false
 ) {
     var visible = true
     var dirty = true
     var texture = 0
     val buttons = mutableListOf<Button>()
-    private val halfAngle = Math.toRadians(widthDeg / 2.0).toFloat()
-    private val height = radius * halfAngle * 2 * ph / pw
+    /** Títulos e textos desenhados atrás dos botões. */
+    var decor: ((Canvas, Paint) -> Unit)? = null
+    private var halfAngle = 0f
+    private var height = 0f
+    private var centerY = 0f
+    private var radius = baseRadius
     val bitmap: Bitmap? = if (isWeb) null else Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
     private val canvas = bitmap?.let { Canvas(it) }
 
     val vertexCount = (SEGMENTS + 1) * 2
     /** x, y, z, u, v */
     val mesh: FloatBuffer = ByteBuffer.allocateDirect(vertexCount * 5 * 4)
-        .order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-            for (i in 0..SEGMENTS) {
-                val u = i / SEGMENTS.toFloat()
-                val a = -halfAngle + u * halfAngle * 2
-                val x = radius * sin(a)
-                val z = -radius * cos(a)
-                put(x); put(centerY + height / 2); put(z); put(u); put(0f)
-                put(x); put(centerY - height / 2); put(z); put(u); put(1f)
-            }
-            position(0)
+        .order(ByteOrder.nativeOrder()).asFloatBuffer()
+
+    init { layout(1f, 3f, 0f) }
+
+    /** Recalcula a malha. size muda o tamanho aparente; distance, a profundidade. */
+    fun layout(size: Float, distance: Float, lift: Float) {
+        radius = baseRadius * distance / 3f
+        halfAngle = Math.toRadians(widthDeg * size / 2.0).toFloat()
+        height = radius * halfAngle * 2 * ph / pw
+        centerY = (baseY * size + lift) * distance / 3f
+        mesh.position(0)
+        for (i in 0..SEGMENTS) {
+            val u = i / SEGMENTS.toFloat()
+            val a = -halfAngle + u * halfAngle * 2
+            val x = radius * sin(a)
+            val z = -radius * cos(a)
+            mesh.put(x); mesh.put(centerY + height / 2); mesh.put(z); mesh.put(u); mesh.put(0f)
+            mesh.put(x); mesh.put(centerY - height / 2); mesh.put(z); mesh.put(u); mesh.put(1f)
         }
+        mesh.position(0)
+    }
 
     /** Raio partindo da origem (cabeça) na direção (dx, dy, dz). */
     fun hit(dx: Float, dy: Float, dz: Float): Hit? {
@@ -62,20 +81,22 @@ class Panel(
         return Hit(this, u, v, t, button)
     }
 
-    fun paint(hover: String?, address: String, active: Set<String>) {
+    fun paint(hover: String?, address: String, active: Set<String>, accent: Int) {
         val c = canvas ?: return
         c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        decor?.invoke(c, p)
         for (b in buttons) {
+            p.reset(); p.isAntiAlias = true
+            if (b.sub.isNotEmpty()) { drawCard(c, p, b, b.id == hover); continue }
             val isAddress = b.id == "address"
-            p.style = Paint.Style.FILL
             p.color = when {
-                b.id == hover -> Color.argb(110, 255, 255, 255)
-                b.id in active -> Color.argb(190, 0, 100, 224)
+                b.id == hover -> Color.argb(120, 255, 255, 255)
+                b.id in active -> accent
                 isAddress -> Color.argb(120, 0, 0, 0)
                 else -> Color.argb(38, 255, 255, 255)
             }
-            val r = b.rect.height() / if (b.icon.isEmpty() && !isAddress) 5f else 2f
+            val r = b.rect.height() / if (b.icon.isEmpty() && !isAddress) 4f else 2f
             c.drawRoundRect(b.rect, r, r, p)
             p.color = Color.WHITE
             if (b.icon.isNotEmpty()) {
@@ -83,7 +104,7 @@ class Panel(
                 continue
             }
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            p.textSize = b.rect.height() * 0.4f
+            p.textSize = minOf(b.rect.height() * 0.4f, 40f)
             var text = if (isAddress) address else b.label
             val baseline = b.rect.centerY() - (p.ascent() + p.descent()) / 2
             if (isAddress) {
@@ -97,6 +118,32 @@ class Panel(
             }
         }
         dirty = false
+    }
+
+    /** Cartão grande do menu: degradê, ícone, título e descrição. */
+    private fun drawCard(c: Canvas, p: Paint, b: Button, hovered: Boolean) {
+        val r = RectF(b.rect)
+        if (!hovered) r.inset(8f, 8f)
+        val dark = Color.rgb(Color.red(b.color) / 3, Color.green(b.color) / 3, Color.blue(b.color) / 3)
+        p.shader = LinearGradient(r.left, r.top, r.right, r.bottom, b.color, dark, Shader.TileMode.CLAMP)
+        c.drawRoundRect(r, 44f, 44f, p)
+        p.shader = null
+        if (hovered) {
+            p.style = Paint.Style.STROKE; p.strokeWidth = 6f; p.color = Color.WHITE
+            c.drawRoundRect(r, 44f, 44f, p)
+        }
+        p.style = Paint.Style.FILL; p.color = Color.argb(45, 255, 255, 255)
+        c.drawCircle(r.centerX(), r.top + 130f, 82f, p)
+        p.color = Color.WHITE
+        drawIcon(c, p, b.icon, r.centerX(), r.top + 130f, 40f)
+        p.textAlign = Paint.Align.CENTER
+        p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        p.textSize = 42f
+        c.drawText(b.label, r.centerX(), r.top + 285f, p)
+        p.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        p.textSize = 26f
+        p.color = Color.argb(200, 255, 255, 255)
+        b.sub.split("\n").forEachIndexed { i, line -> c.drawText(line, r.centerX(), r.top + 335f + i * 34f, p) }
     }
 
     private fun drawIcon(c: Canvas, p: Paint, icon: String, x: Float, y: Float, s: Float) {
@@ -130,6 +177,30 @@ class Panel(
                 c.drawCircle(x, y, s * .7f, p)
                 line(0f, -1.3f, 0f, -.7f); line(0f, .7f, 0f, 1.3f)
                 line(-1.3f, 0f, -.7f, 0f); line(.7f, 0f, 1.3f, 0f)
+            }
+            "menu" -> for (i in 0..1) for (j in 0..1) {
+                val left = x - s + i * 1.15f * s
+                val top = y - s + j * 1.15f * s
+                c.drawRoundRect(left, top, left + .85f * s, top + .85f * s, s * .2f, s * .2f, p)
+            }
+            "settings" -> {
+                c.drawCircle(x, y, s * .45f, p)
+                c.drawCircle(x, y, s * .95f, p)
+                for (i in 0 until 8) {
+                    val a = i * Math.PI.toFloat() / 4
+                    line(.95f * cos(a), .95f * sin(a), 1.3f * cos(a), 1.3f * sin(a))
+                }
+            }
+            "game" -> {
+                c.drawRoundRect(x - 1.4f * s, y - .75f * s, x + 1.4f * s, y + .75f * s, s * .7f, s * .7f, p)
+                line(-.9f, 0f, -.35f, 0f); line(-.625f, -.27f, -.625f, .27f)
+                c.drawCircle(x + .55f * s, y - .15f * s, s * .1f, p)
+                c.drawCircle(x + .9f * s, y + .2f * s, s * .1f, p)
+            }
+            "globe" -> {
+                c.drawCircle(x, y, s * 1.1f, p)
+                c.drawOval(x - .5f * s, y - 1.1f * s, x + .5f * s, y + 1.1f * s, p)
+                line(-1.1f, 0f, 1.1f, 0f)
             }
             "gaze" -> {
                 c.drawOval(x - 1.3f * s, y - .8f * s, x + 1.3f * s, y + .8f * s, p)

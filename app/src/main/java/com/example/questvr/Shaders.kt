@@ -11,26 +11,30 @@ precision mediump float;
 
     /** Céu procedural: gradiente, horizonte, montanhas, estrelas e piso em grade. */
     private const val SKY = """
+uniform vec3 uTop;
+uniform vec3 uBase;
+uniform vec3 uGlow;
+uniform vec4 uScene; // estrelas, montanhas, grade, iluminação
 vec3 sky(vec3 d, float detail) {
     float h = d.y;
-    vec3 c = mix(vec3(0.20,0.17,0.33), vec3(0.015,0.025,0.075), smoothstep(0.0,0.6,h));
-    c += vec3(0.45,0.22,0.28) * exp(-abs(h)*9.0) * (0.6 + 0.4*max(0.0,-d.z));
+    vec3 c = mix(uBase, uTop, smoothstep(0.0,0.6,h));
+    c += uGlow * exp(-abs(h)*9.0) * (0.6 + 0.4*max(0.0,-d.z));
     float a = atan(d.x, -d.z);
     float ridge = 0.07 + 0.035*sin(a*3.0) + 0.02*sin(a*7.0+1.7) + 0.008*sin(a*23.0);
-    if (h > 0.0 && h < ridge) c = mix(vec3(0.05,0.05,0.11), c, 0.15 + 0.5*(1.0-h/ridge)*0.4);
-    if (detail > 0.5 && h > ridge) {
+    if (uScene.y > 0.5 && h > 0.0 && h < ridge) c = mix(uTop*1.6, c, 0.15 + 0.2*(1.0-h/ridge));
+    if (detail > 0.5 && uScene.x > 0.5 && h > ridge*uScene.y) {
         vec3 g = floor(d*170.0);
         float n = fract(sin(dot(g, vec3(12.99,78.23,37.72))) * 4375.85);
         if (n > 0.9965) c += vec3(0.8) * (1.0 - smoothstep(0.15,0.45,length(fract(d*170.0)-0.5)));
     }
     if (h < 0.0) {
-        c = mix(vec3(0.09,0.07,0.15), vec3(0.015,0.015,0.035), smoothstep(0.0,0.5,-h));
+        c = mix(uBase*0.45, uTop*0.8, smoothstep(0.0,0.5,-h));
         vec2 p = d.xz / -h * 1.6;
         vec2 l = abs(fract(p) - 0.5);
         float line = smoothstep(0.47, 0.5, max(l.x, l.y));
-        c += detail * vec3(0.20,0.30,0.55) * line * exp(-length(p)*0.18);
+        c += detail * uScene.z * (uGlow*0.6 + 0.08) * line * exp(-length(p)*0.18);
     }
-    return c;
+    return c * uScene.w;
 }
 """
 
@@ -70,6 +74,7 @@ uniform ${if (external) "samplerExternalOES" else "sampler2D"} uTex;
 uniform mat4 uTexMatrix;
 uniform vec2 uSize;
 uniform float uRadius;
+uniform float uGlass;
 varying vec2 vUv;
 varying vec3 vDir;
 void main() {
@@ -79,7 +84,7 @@ void main() {
 """ + (if (external) """
     vec3 col = texture2D(uTex, (uTexMatrix * vec4(vUv.x, 1.0 - vUv.y, 0.0, 1.0)).xy).rgb;
 """ else """
-    vec3 col = mix(sky(normalize(vDir), 0.0), vec3(0.62,0.66,0.75), 0.20);
+    vec3 col = mix(sky(normalize(vDir), 0.0), vec3(0.62,0.66,0.75), uGlass);
     vec4 t = texture2D(uTex, vUv);
     col = col * (1.0 - t.a) + t.rgb;
 """) + """

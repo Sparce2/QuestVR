@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -22,15 +23,25 @@ import java.net.URLEncoder
 
 /** Hospeda a WebView e redireciona o desenho dela para uma textura OpenGL. */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
-class WebPanelHost(activity: Activity) : FrameLayout(activity) {
+class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(activity) {
     companion object {
+        private val HOMES = listOf("https://www.google.com", "https://duckduckgo.com",
+            "https://www.bing.com", "https://search.brave.com")
+        private val QUERIES = listOf("https://www.google.com/search?q=", "https://duckduckgo.com/?q=",
+            "https://www.bing.com/search?q=", "https://search.brave.com/search?q=")
+        private const val IS_TEXT_FIELD = "(function(){var e=document.activeElement;return !!e&&" +
+            "(e.tagName=='TEXTAREA'||e.isContentEditable||(e.tagName=='INPUT'&&" +
+            "!/^(button|submit|checkbox|radio|range|file|color|image|reset)$/.test(e.type)))})()"
         const val WIDTH = 1200
         const val HEIGHT = 720
-        const val HOME = "https://www.google.com"
     }
 
     /** Chamado na thread de UI quando a URL muda. */
     var onUrlChanged: (String) -> Unit = {}
+
+    /** Chamado na thread de UI quando o clique caiu num campo de texto. */
+    var onTextField: () -> Unit = {}
+    private val defaultAgent: String
 
     private var surface: Surface? = null
     private var running = false
@@ -72,8 +83,36 @@ class WebPanelHost(activity: Activity) : FrameLayout(activity) {
                 onUrlChanged(url)
             }
         }
+        defaultAgent = webView.settings.userAgentString
         addView(webView, LayoutParams(WIDTH, HEIGHT))
-        webView.loadUrl(HOME)
+        configure()
+        webView.loadUrl(home())
+    }
+
+    private fun home() = HOMES[cfg.int("search")]
+
+    fun goHome() = post { webView.loadUrl(home()) }
+
+    fun applySettings() = post { configure() }
+
+    private fun configure() {
+        val s = webView.settings
+        s.textZoom = cfg.int("zoom")
+        val js = cfg.on("js")
+        val desktop = cfg.on("desktop")
+        val agent = if (desktop) defaultAgent.replace(Regex("\\(Linux;[^)]*\\)"), "(X11; Linux x86_64)")
+            .replace("Mobile ", "") else defaultAgent
+        val changed = s.userAgentString != agent || s.javaScriptEnabled != js
+        s.javaScriptEnabled = js
+        s.userAgentString = agent
+        if (changed && webView.url != null) webView.reload()
+    }
+
+    fun clearData() = post {
+        // Não apaga o armazenamento local, onde o jogo guarda créditos.
+        CookieManager.getInstance().removeAllCookies(null)
+        webView.clearCache(true)
+        webView.clearHistory()
     }
 
     fun attach(texture: SurfaceTexture) = post {
@@ -126,6 +165,9 @@ class WebPanelHost(activity: Activity) : FrameLayout(activity) {
                 u * WIDTH, v * HEIGHT, 0)
             webView.dispatchTouchEvent(up)
             up.recycle()
+            if (cfg.on("autoKeyboard")) postDelayed({
+                webView.evaluateJavascript(IS_TEXT_FIELD) { if (it == "true") onTextField() }
+            }, 350)
         }, 60)
     }
 
@@ -135,7 +177,7 @@ class WebPanelHost(activity: Activity) : FrameLayout(activity) {
         val url = when {
             s.startsWith("http://") || s.startsWith("https://") -> s
             !s.contains(' ') && s.contains('.') -> "https://$s"
-            else -> "https://www.google.com/search?q=" + URLEncoder.encode(s, "UTF-8")
+            else -> QUERIES[cfg.int("search")] + URLEncoder.encode(s, "UTF-8")
         }
         webView.loadUrl(url)
     }

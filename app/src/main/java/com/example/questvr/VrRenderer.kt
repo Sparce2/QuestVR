@@ -15,24 +15,24 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.atan2
 import kotlin.math.min
+import kotlin.math.tan
+import java.util.Locale
+import java.util.Date
+import java.text.SimpleDateFormat
 
 /** Toda a lógica de cena e interação roda na thread GL. */
 class VrRenderer(
     private val activity: Activity,
     private val view: GLSurfaceView,
     private val web: WebPanelHost,
-    private val tracker: HeadTracker
+    private val tracker: HeadTracker,
+    private val cfg: Settings
 ) : GLSurfaceView.Renderer {
 
-    private val prefs = activity.getPreferences(Context.MODE_PRIVATE)
-    // Valores iniciais de calibração (ajustáveis dentro do VR).
-    private var lensSeparationMm = prefs.getFloat("lens", 63f)
-    private var distortion = prefs.getFloat("dist", 1f)
+    private enum class Screen { MENU, BROWSER, SETTINGS }
+
     private val screenToLensMm = 42f
-    private val k1 = 0.34f
-    private val k2 = 0.55f
-    private val eyeTan = 1.2f // ~100° renderizados por olho
-    private val eyeOffset = 0.032f
+    private var eyeTan = 1.19f
 
     private val toolbar = Ui.toolbar()
     private val browser = Ui.browser()
@@ -40,15 +40,21 @@ class VrRenderer(
     private val theaterBar = Ui.theaterBar()
     private val dock = Ui.dock()
     private val keyboard = Ui.keyboard()
-    private val panels = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard)
+    private val fixed = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard)
+    private lateinit var menu: Panel
+    private lateinit var settingsPanel: Panel
+    private var panels = fixed
+    private var screen = Screen.MENU
+    private var tab = 0
+    private var clock = ""
+    private var suppressGaze = true
 
     private var theater = false
     private var typing = false
     private var editingAddress = false
     private var symbols = false
     private var shift = false
-    private var gazeClick = true
-    private var url = WebPanelHost.HOME
+    private var url = ""
     private var draft = ""
 
     private var hit: Hit? = null
@@ -73,6 +79,7 @@ class VrRenderer(
     @Volatile private var webFrame = false
     private val texMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
 
+    private var rebuildTargets = false
     private var width = 1
     private var height = 1
     private var eyeSize = 1024
@@ -88,7 +95,13 @@ class VrRenderer(
 
     init {
         web.onUrlChanged = { u -> view.queueEvent { url = u; toolbar.dirty = true } }
-        refresh()
+        web.onTextField = {
+            view.queueEvent {
+                if (screen == Screen.BROWSER && !typing && !theater) { typing = true; editingAddress = false; refresh() }
+            }
+        }
+        Ui.layoutKeys(keyboard, symbols, shift)
+        rebuild()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -98,10 +111,7 @@ class VrRenderer(
         cursorProgram = Program(Shaders.CURSOR_VS, Shaders.CURSOR_FS)
         lensProgram = Program(Shaders.LENS_VS, Shaders.LENS_FS)
 
-        for (p in panels) if (!p.isWeb) {
-            p.texture = newTexture(GLES20.GL_TEXTURE_2D)
-            p.dirty = true
-        }
+        for (p in panels) { p.texture = 0; p.dirty = true }
         webTexture = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         surfaceTexture?.release()
         surfaceTexture = SurfaceTexture(webTexture).also {
@@ -127,8 +137,13 @@ class VrRenderer(
             GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
                 GLES20.GL_TEXTURE_2D, fboTexture[i], 0)
         }
+        updateProjection()
+    }
+
+    private fun updateProjection() {
+        eyeTan = tan(Math.toRadians(cfg["fov"] / 2.0)).toFloat()
         val near = 0.1f
-        Matrix.frustumM(projection, 0, -near * eyeTan, near * eyeTan, -near * eyeTan, near * eyeTan, near, 50f)
+        Matrix.frustumM(projection, 0, -near * eyeTan, near * eyeTan, -near * eyeTan, near * eyeTan, near, 60f)
     }
 
     private fun newTexture(target: Int): Int {
@@ -148,6 +163,10 @@ class VrRenderer(
             surfaceTexture?.updateTexImage()
             surfaceTexture?.getTransformMatrix(texMatrix)
         }
+        if (rebuildTargets) { rebuildTargets = false; buildTargets() }
+        tracker.predictionSeconds = cfg["predict"] / 1000f
+        val now = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        if (now != clock) { clock = now; if (screen == Screen.MENU) rebuild() }
         updateHead()
         updateGaze()
         for (p in panels) if (!p.isWeb && p.visible && p.dirty) upload(p)
@@ -169,16 +188,50 @@ class VrRenderer(
         forward[2] = -viewM[10]
     }
 
+    private fun accent() = ACCENTS[cfg.int("accent")]
+
     private fun upload(p: Panel) {
+        if (p.texture == 0) p.texture = newTexture(GLES20.GL_TEXTURE_2D)
         val hover = hit?.takeIf { it.panel === p }?.button?.id
-        val active = mutableSetOf<String>()
-        if (gazeClick) active.add("gaze")
+        val active = mutableSetOf("tab:$tab")
+        if (cfg.on("gaze")) active.add("gaze")
         if (typing) active.add("keyboard")
         if (shift) active.add("shift")
         if (editingAddress) active.add("address")
-        p.paint(hover, if (editingAddress) "$draft|" else url, active)
+        p.paint(hover, if (editingAddress) "$draft|" else url, active, accent())
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, p.bitmap!!, 0)
+    }
+
+    /** Recria os painéis que dependem das configurações e reaplica tamanhos. */
+    private fun rebuild() {
+        if (::menu.isInitialized) {
+            val old = intArrayOf(menu.texture, settingsPanel.texture)
+            GLES20.glDeleteTextures(2, old, 0)
+        }
+        val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
+        menu = Ui.menu(clock, date, accent())
+        settingsPanel = Ui.settings(cfg, tab)
+        panels = fixed + menu + settingsPanel
+        val size = cfg["size"] / 100f
+        for (p in panels) p.layout(size, cfg["distance"], cfg["height"] * 0.12f)
+        hit = null
+        refresh()
+    }
+
+    private fun show(next: Screen) {
+        screen = next
+        typing = false
+        editingAddress = false
+        theater = false
+        suppressGaze = true
+        rebuild()
+    }
+
+    /** Ao voltar do jogo: não deixa o olhar reabrir o que está na frente. */
+    fun onReturn() {
+        suppressGaze = true
+        targetKey = null
     }
 
     // ---------- Interação ----------
@@ -192,7 +245,7 @@ class VrRenderer(
         val h = hit
         val key = when {
             h == null -> null
-            h.button != null -> "${panels.indexOf(h.panel)}:${h.button.id}"
+            h.button != null -> "${screen}:${h.button.id}"
             h.panel.isWeb -> "web"
             else -> null
         }
@@ -206,18 +259,20 @@ class VrRenderer(
         if (key != targetKey || moved) {
             targetKey = key
             gazeStart = now
-            fired = false
+            fired = suppressGaze && key != null
+            if (key != null) suppressGaze = false
             forward.copyInto(anchor)
         }
-        if (gazeClick || h?.button?.id == "gaze") {
-            if (key != null && !fired && now - gazeStart >= dwell()) {
-                fired = true
-                click()
-            }
+        val enabled = cfg.on("gaze") || h?.button?.id == "gaze"
+        if (enabled && key != null && !fired && now - gazeStart >= dwell()) {
+            fired = true
+            click()
+            // Botões − e + repetem enquanto o olhar continuar neles.
+            if (h?.button?.repeat == true) { fired = false; gazeStart = SystemClock.uptimeMillis() }
         }
     }
 
-    private fun dwell() = if (targetKey == "web") 2000L else 1300L
+    private fun dwell() = (cfg[if (targetKey == "web") "dwellWeb" else "dwell"] * 1000).toLong()
 
     fun click() {
         val h = hit ?: return
@@ -229,7 +284,8 @@ class VrRenderer(
         when {
             typing -> action("close")
             theater -> action("theater")
-            else -> web.back()
+            screen == Screen.SETTINGS -> show(Screen.MENU)
+            screen == Screen.BROWSER -> web.back()
         }
     }
 
@@ -244,13 +300,22 @@ class VrRenderer(
                 if (editingAddress) draft += s else web.type(s)
                 if (shift) { shift = false; Ui.layoutKeys(keyboard, symbols, shift) }
             }
-            id == "back" -> web.back()
-            id == "forward" -> web.forward()
-            id == "reload" -> web.reload()
+            id.startsWith("tab:") -> { tab = id.substring(4).toInt(); rebuild(); return }
+            id.startsWith("inc:") -> { adjust(id.substring(4), 1); return }
+            id.startsWith("dec:") -> { adjust(id.substring(4), -1); return }
+            id == "menu" -> { show(Screen.MENU); return }
+            id == "browser" -> { show(Screen.BROWSER); return }
+            id == "settings" -> { show(Screen.SETTINGS); return }
             id == "game" -> activity.runOnUiThread {
                 activity.startActivity(Intent(activity, GameActivity::class.java))
             }
-            id == "home" -> web.load(WebPanelHost.HOME)
+            id == "exit" -> activity.runOnUiThread { activity.finish() }
+            id == "reset" -> { cfg.reset(); applyAll(); return }
+            id == "clear" -> web.clearData()
+            id == "back" -> web.back()
+            id == "forward" -> web.forward()
+            id == "reload" -> web.reload()
+            id == "home" -> web.goHome()
             id == "up" -> web.scroll(-300)
             id == "down" -> web.scroll(300)
             id == "address" -> { typing = true; editingAddress = true; draft = "" }
@@ -264,31 +329,38 @@ class VrRenderer(
                 typing = false
                 editingAddress = false
             }
-            id == "theater" -> { theater = !theater; typing = false; editingAddress = false }
+            id == "theater" && screen == Screen.BROWSER -> { theater = !theater; typing = false; editingAddress = false }
             id == "recenter" -> recenter()
-            id == "gaze" -> gazeClick = !gazeClick
-            id == "lensLess" -> calibrate(-1f, 0f)
-            id == "lensMore" -> calibrate(1f, 0f)
-            id == "distLess" -> calibrate(0f, -0.1f)
-            id == "distMore" -> calibrate(0f, 0.1f)
+            id == "gaze" -> cfg.change("gaze", 1)
         }
         refresh()
     }
 
-    private fun calibrate(lens: Float, dist: Float) {
-        lensSeparationMm = (lensSeparationMm + lens).coerceIn(54f, 74f)
-        distortion = (distortion + dist).coerceIn(0f, 1.6f)
-        prefs.edit().putFloat("lens", lensSeparationMm).putFloat("dist", distortion).apply()
+    private fun adjust(key: String, direction: Int) {
+        cfg.change(key, direction)
+        if (key == "res") rebuildTargets = true
+        if (key == "fov") updateProjection()
+        if (key in listOf("search", "zoom", "desktop", "js")) web.applySettings()
+        rebuild()
+    }
+
+    private fun applyAll() {
+        rebuildTargets = true
+        updateProjection()
+        web.applySettings()
+        rebuild()
     }
 
     private fun refresh() {
-        toolbar.visible = !theater
-        browser.visible = !theater
-        theaterScreen.visible = theater
-        theaterBar.visible = theater
-        dock.visible = !theater && !typing
-        keyboard.visible = typing
-        if (keyboard.buttons.isEmpty()) Ui.layoutKeys(keyboard, symbols, shift)
+        val browsing = screen == Screen.BROWSER
+        menu.visible = screen == Screen.MENU
+        settingsPanel.visible = screen == Screen.SETTINGS
+        toolbar.visible = browsing && !theater
+        browser.visible = browsing && !theater
+        theaterScreen.visible = browsing && theater
+        theaterBar.visible = browsing && theater
+        dock.visible = browsing && !theater && !typing
+        keyboard.visible = browsing && typing
         for (p in panels) p.dirty = true
     }
 
@@ -298,13 +370,14 @@ class VrRenderer(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[eye])
         GLES20.glViewport(0, 0, eyeSize, eyeSize)
         GLES20.glDisable(GLES20.GL_BLEND)
-        val shiftX = if (eye == 0) eyeOffset else -eyeOffset
+        val shiftX = cfg["ipd"] / 2000f * (if (eye == 0) 1 else -1)
 
         // Céu: usa apenas a rotação (inversa = transposta).
         for (c in 0..2) for (r in 0..2) invRot[c * 3 + r] = viewM[r * 4 + c]
         skyProgram.use()
         GLES20.glUniformMatrix3fv(skyProgram.uniform("uInvRot"), 1, false, invRot, 0)
         GLES20.glUniform1f(skyProgram.uniform("uTan"), eyeTan)
+        setScene(skyProgram)
         skyProgram.attribute("aPos", quad, 2, 2, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -319,8 +392,8 @@ class VrRenderer(
         // Cursor preso à cabeça, na profundidade do que está sendo olhado.
         val d = (hit?.distance ?: 3f) * 0.96f
         Matrix.translateM(mvp, 0, projection, 0, shiftX, 0f, -d)
-        Matrix.scaleM(mvp, 0, d * 0.018f, d * 0.018f, 1f)
-        val counting = targetKey != null && !fired && gazeClick
+        Matrix.scaleM(mvp, 0, d * 0.018f * cfg["cursor"] / 100f, d * 0.018f * cfg["cursor"] / 100f, 1f)
+        val counting = targetKey != null && !fired && cfg.on("gaze")
         val progress = if (counting)
             ((SystemClock.uptimeMillis() - gazeStart) / dwell().toFloat()).coerceIn(0f, 1f) else 0f
         cursorProgram.use()
@@ -330,9 +403,20 @@ class VrRenderer(
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
+    private fun setScene(program: Program) {
+        val t = THEMES[cfg.int("scene")]
+        GLES20.glUniform3f(program.uniform("uTop"), t[0], t[1], t[2])
+        GLES20.glUniform3f(program.uniform("uBase"), t[3], t[4], t[5])
+        GLES20.glUniform3f(program.uniform("uGlow"), t[6], t[7], t[8])
+        fun flag(key: String) = if (cfg.on(key)) 1f else 0f
+        GLES20.glUniform4f(program.uniform("uScene"), flag("stars"), flag("mountains"), flag("grid"), cfg["bright"] / 100f)
+    }
+
     private fun drawPanel(p: Panel) {
         val program = if (p.isWeb) webProgram else panelProgram
         program.use()
+        setScene(program)
+        GLES20.glUniform1f(program.uniform("uGlass"), cfg["glass"] / 100f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         if (p.isWeb) {
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, webTexture)
@@ -367,13 +451,26 @@ class VrRenderer(
         GLES20.glUniform2f(lensProgram.uniform("uViewMm"), halfW, h)
         GLES20.glUniform1f(lensProgram.uniform("uScreenToLens"), screenToLensMm)
         GLES20.glUniform1f(lensProgram.uniform("uTan"), eyeTan)
-        GLES20.glUniform2f(lensProgram.uniform("uK"), k1 * distortion, k2 * distortion)
+        GLES20.glUniform2f(lensProgram.uniform("uK"), 0.34f * cfg["dist"], 0.55f * cfg["dist"])
         for (eye in 0..1) {
-            val cx = if (eye == 0) halfW - lensSeparationMm / 2 else lensSeparationMm / 2
+            val cx = if (eye == 0) halfW - cfg["lens"] / 2 else cfg["lens"] / 2
             GLES20.glViewport(eye * width / 2, 0, width / 2, height)
-            GLES20.glUniform2f(lensProgram.uniform("uCenterMm"), cx, h / 2)
+            GLES20.glUniform2f(lensProgram.uniform("uCenterMm"), cx, h / 2 + cfg["offsetY"])
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexture[eye])
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
+    }
+
+    private companion object {
+        val ACCENTS = intArrayOf(
+            0xDC0064E0.toInt(), 0xDC7C4DDB.toInt(), 0xDC1F9D63.toInt(), 0xDCE0701C.toInt(), 0xDCD63D82.toInt())
+        /** topo, base, brilho do horizonte */
+        val THEMES = arrayOf(
+            floatArrayOf(0.015f, 0.025f, 0.075f, 0.20f, 0.17f, 0.33f, 0.45f, 0.22f, 0.28f),
+            floatArrayOf(0.004f, 0.004f, 0.015f, 0.02f, 0.02f, 0.06f, 0.10f, 0.10f, 0.30f),
+            floatArrayOf(0.01f, 0.04f, 0.07f, 0.03f, 0.16f, 0.17f, 0.10f, 0.55f, 0.35f),
+            floatArrayOf(0.10f, 0.18f, 0.38f, 0.55f, 0.42f, 0.45f, 0.65f, 0.35f, 0.12f),
+            floatArrayOf(0.008f, 0.008f, 0.010f, 0.03f, 0.028f, 0.03f, 0.05f, 0.04f, 0.04f)
+        )
     }
 }

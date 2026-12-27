@@ -30,10 +30,15 @@ class MainActivity : Activity() {
             }
         }
 
+        // Impede o teclado do celular de abrir sobre a visão VR.
+        window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+
+        val cfg = Settings(this)
         tracker = HeadTracker(this)
         glView = GLSurfaceView(this)
-        web = WebPanelHost(this)
-        renderer = VrRenderer(this, glView, web, tracker)
+        web = WebPanelHost(this, cfg)
+        renderer = VrRenderer(this, glView, web, tracker, cfg)
 
         glView.setEGLContextClientVersion(2)
         glView.preserveEGLContextOnPause = true
@@ -52,6 +57,7 @@ class MainActivity : Activity() {
         tracker.start()
         glView.onResume()
         web.resume()
+        glView.queueEvent { renderer.onReturn() }
     }
 
     override fun onPause() {

@@ -21,6 +21,7 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
             ?: manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val gyro: Sensor? = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
+    @Volatile var predictionSeconds = 0.025f
     private val quat = FloatArray(4)
     private val omega = FloatArray(3)
     private var hasData = false
@@ -62,7 +63,7 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
 
         // Predição: ~25 ms à frente, mais a idade da última amostra.
         val age = (SystemClock.elapsedRealtimeNanos() - sampleTime) / 1e9f
-        predict(age.coerceIn(0f, 0.02f) + 0.025f)
+        predict(if (predictionSeconds > 0f) age.coerceIn(0f, 0.02f) + predictionSeconds else 0f)
 
         val rotation = activity.windowManager.defaultDisplay.rotation
         val (ax, ay) = if (rotation == Surface.ROTATION_270)
