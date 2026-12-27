@@ -54,3 +54,6 @@ da ZEISS. `screenToLensMm`, `k1`, `k2` e `eyeTan` estão em VrRenderer.kt.
 - O teclado virtual não digita dentro de iframes de outro domínio.
 - O desfoque de vidro é do cenário, não dos painéis que estão atrás.
 - Exige giroscópio. Sem chromatic aberration correction.
+
+## Jogo
+O botão **▶ Jogo** do dock abre o Cidade em Conflito (cópia em `app/src/main/assets/game`).

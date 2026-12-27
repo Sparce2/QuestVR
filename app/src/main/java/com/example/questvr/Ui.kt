@@ -21,7 +21,7 @@ object Ui {
         buttons.add(Button("recenter", RectF(220f, 14f, 404f, 96f), "Centrar"))
     }
 
-    fun dock() = Panel(1100, 140, 60f, -1.4f, radius = 2.9f).apply {
+    fun dock() = Panel(1290, 140, 70f, -1.4f, radius = 2.9f).apply {
         var x = 30f
         fun add(id: String, label: String = "", icon: String = "") {
             buttons.add(Button(id, RectF(x, 22f, x + 96, 118f), label, icon))
@@ -37,6 +37,7 @@ object Ui {
         add("lensMore", "L+")
         add("distLess", "D−")
         add("distMore", "D+")
+        buttons.add(Button("game", RectF(x, 22f, x + 170, 118f), "▶ Jogo"))
     }
 
     fun keyboard() = Panel(1100, 450, 60f, -1.75f, radius = 2.8f)

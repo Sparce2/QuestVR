@@ -2,6 +2,7 @@ package com.example.questvr
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -246,6 +247,9 @@ class VrRenderer(
             id == "back" -> web.back()
             id == "forward" -> web.forward()
             id == "reload" -> web.reload()
+            id == "game" -> activity.runOnUiThread {
+                activity.startActivity(Intent(activity, GameActivity::class.java))
+            }
             id == "home" -> web.load(WebPanelHost.HOME)
             id == "up" -> web.scroll(-300)
             id == "down" -> web.scroll(300)
