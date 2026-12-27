@@ -19,12 +19,12 @@ object Ui {
     /** Navegador ampliado para o modo teatro. */
     fun theater() = Panel(WebPanelHost.WIDTH, WebPanelHost.HEIGHT, 90f, 0f, isWeb = true)
 
-    fun theaterBar() = Panel(420, 110, 22f, -1.75f, radius = 2.9f).apply {
+    fun theaterBar() = Panel(420, 110, 22f, -1.75f, baseRadius = 2.9f).apply {
         buttons.add(Button("theater", RectF(16f, 14f, 200f, 96f), "Sair"))
         buttons.add(Button("recenter", RectF(220f, 14f, 404f, 96f), "Centrar"))
     }
 
-    fun dock() = Panel(1000, 140, 55f, -1.4f, radius = 2.9f).apply {
+    fun dock() = Panel(1000, 140, 55f, -1.4f, baseRadius = 2.9f).apply {
         var x = 30f
         for (id in listOf("menu", "home", "keyboard", "recenter", "gaze", "theater", "settings", "game")) {
             buttons.add(Button(id, RectF(x, 22f, x + 96, 118f), icon = id))
@@ -50,16 +50,19 @@ object Ui {
             c.drawText(date, 1140f, 138f, p)
         }
         fun card(id: String, x: Float, label: String, sub: String, icon: String, color: Int) =
-            panel.buttons.add(Button(id, RectF(x, 180f, x + 350, 640f), label, icon, sub, color))
-        card("browser", 55f, "Navegador", "Pesquise e navegue\nem 360°", "globe", Color.rgb(20, 120, 230))
-        card("game", 425f, "Jogo", "Cidade em Conflito\nVR com controle PS4", "game", Color.rgb(235, 110, 35))
-        card("settings", 795f, "Ajustes", "Lentes, cenário,\nolhar e muito mais", "settings", Color.rgb(125, 75, 220))
+            panel.buttons.add(Button(id, RectF(x, 180f, x + 268, 640f), label, icon, sub, color))
+        card("browser", 40f, "Navegador", "Pesquise e navegue\nem 360°", "globe", Color.rgb(20, 120, 230))
+        card("game", 323f, "Jogo", "Cidade em Conflito\ncom controle PS4", "game", Color.rgb(235, 110, 35))
+        card("apps", 606f, "Meus apps", "Apps e jogos\ndo celular", "menu", Color.rgb(30, 160, 100))
+        card("settings", 889f, "Ajustes", "Tela, controle\ne muito mais", "settings", Color.rgb(125, 75, 220))
         panel.buttons.add(Button("recenter", RectF(250f, 680f, 580f, 765f), "Recentralizar"))
         panel.buttons.add(Button("exit", RectF(620f, 680f, 950f, 765f), "Sair do app"))
     }
 
-    fun settings(cfg: Settings, tab: Int) = Panel(1200, 850, 74f, 0f).also { panel ->
+    fun settings(cfg: Settings, tab: Int, page: Int) = Panel(1200, 850, 74f, 0f).also { panel ->
         val category = Settings.CATEGORIES[tab]
+        val pages = category.options.chunked(6)
+        val options = pages[page % pages.size]
         panel.decor = { c, p ->
             p.color = Color.argb(70, 0, 0, 0)
             c.drawRoundRect(20f, 20f, 300f, 830f, 36f, 36f, p)
@@ -70,7 +73,7 @@ object Ui {
             c.drawText(category.title, 340f, 85f, p)
             p.typeface = Typeface.DEFAULT
             p.textSize = 30f
-            category.options.forEachIndexed { i, o ->
+            options.forEachIndexed { i, o ->
                 val y = 120f + i * 100f
                 p.color = Color.argb(45, 255, 255, 255)
                 c.drawRoundRect(320f, y, 1180f, y + 88f, 24f, 24f, p)
@@ -82,10 +85,10 @@ object Ui {
             }
         }
         Settings.CATEGORIES.forEachIndexed { i, cat ->
-            val y = 120f + i * 92f
-            panel.buttons.add(Button("tab:$i", RectF(36f, y, 284f, y + 80f), cat.title))
+            val y = 120f + i * 78f
+            panel.buttons.add(Button("tab:$i", RectF(36f, y, 284f, y + 68f), cat.title))
         }
-        category.options.forEachIndexed { i, o ->
+        options.forEachIndexed { i, o ->
             val y = 126f + i * 100f
             val list = o.choices.isNotEmpty()
             panel.buttons.add(Button("dec:${o.key}", RectF(718f, y, 800f, y + 76f), if (list) "‹" else "−", repeat = true))
@@ -94,11 +97,12 @@ object Ui {
         fun footer(id: String, x: Float, w: Float, label: String) =
             panel.buttons.add(Button(id, RectF(x, 745f, x + w, 825f), label))
         footer("menu", 320f, 250f, "← Menu")
-        footer("clear", 590f, 290f, "Limpar cookies")
+        if (pages.size > 1) footer("page", 590f, 290f, "Página ${page % pages.size + 1}/${pages.size} ›")
+        else if (category.title == "Navegador") footer("clear", 590f, 290f, "Limpar cookies")
         footer("reset", 900f, 280f, "Restaurar padrões")
     }
 
-    fun keyboard() = Panel(1100, 450, 60f, -1.75f, radius = 2.8f)
+    fun keyboard() = Panel(1100, 450, 60f, -1.75f, baseRadius = 2.8f)
 
     fun layoutKeys(panel: Panel, symbols: Boolean, shift: Boolean) {
         panel.buttons.clear()
@@ -127,4 +131,39 @@ object Ui {
         add("close", "✕", 120f)
         panel.dirty = true
     }
+
+    fun apps(apps: List<AppEntry>, favorites: Set<String>, filter: Int, page: Int, editing: Boolean) =
+        Panel(1200, 850, 74f, 0f).also { panel ->
+            val shown = apps.filter {
+                editing || when (filter) { 0 -> it.id in favorites; 1 -> it.game; else -> true }
+            }
+            val pages = maxOf(1, (shown.size + 14) / 15)
+            val current = Math.floorMod(page, pages)
+            panel.decor = { c, p ->
+                p.color = Color.WHITE
+                p.textSize = 28f
+                p.textAlign = Paint.Align.CENTER
+                val message = when {
+                    apps.isEmpty() -> "Carregando…"
+                    shown.isEmpty() -> "Nada aqui ainda. Toque em ★ Escolher favoritos."
+                    else -> ""
+                }
+                c.drawText(message, 600f, 420f, p)
+                c.drawText("${current + 1}/$pages", 600f, 795f, p)
+            }
+            listOf("★ Favoritos", "Jogos", "Todos").forEachIndexed { i, name ->
+                val x = 40f + i * 250f
+                panel.buttons.add(Button("filter:$i", RectF(x, 25f, x + 235, 105f), name))
+            }
+            panel.buttons.add(Button("edit", RectF(800f, 25f, 1160f, 105f),
+                if (editing) "✓ Concluir" else "★ Escolher favoritos"))
+            shown.drop(current * 15).take(15).forEachIndexed { i, app ->
+                val x = 40f + (i % 5) * 226f
+                val y = 125f + (i / 5) * 206f
+                panel.buttons.add(Button("app:${app.id}", RectF(x, y, x + 214, y + 194), app.name, image = app.icon))
+            }
+            panel.buttons.add(Button("menu", RectF(40f, 750f, 290f, 830f), "← Menu"))
+            panel.buttons.add(Button("prev", RectF(380f, 750f, 500f, 830f), "‹"))
+            panel.buttons.add(Button("next", RectF(700f, 750f, 820f, 830f), "›"))
+        }
 }

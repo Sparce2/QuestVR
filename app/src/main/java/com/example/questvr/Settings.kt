@@ -27,8 +27,21 @@ class Settings(context: Context) {
         } else {
             (((get(key) + direction * o.step) * 100).roundToInt() / 100f).coerceIn(o.min, o.max)
         }
-        prefs.edit().putFloat(key, value).apply()
+        val edit = prefs.edit()
+        // Um botão não pode ter duas ações: quem usava o novo recebe o antigo.
+        if (o.choices === BUTTONS) {
+            val old = get(key)
+            CATEGORIES.last().options
+                .firstOrNull { it.key != key && get(it.key) == value }
+                ?.let { edit.putFloat(it.key, old) }
+        }
+        edit.putFloat(key, value).apply()
     }
+
+    /** Valores que o jogo (assets/game/js/vr.js) usa. */
+    fun gameConfig(): String = (listOf("lens", "dist", "offsetY", "fov", "ipd", "look", "sens", "invertY",
+        "quality", "shadows", "hud", "aimToggle", "confirm", "swapSticks", "deadzone") +
+        CATEGORIES.last().options.map { it.key }).joinToString(",", "{", "}") { "$it:${get(it)}" }
 
     fun reset() = prefs.edit().clear().apply()
 
@@ -43,14 +56,30 @@ class Settings(context: Context) {
         private fun list(key: String, label: String, def: Int, vararg items: String) =
             Option(key, label, def.toFloat(), choices = items.toList())
 
+        /** Botões remapeáveis no jogo (SHARE fica reservado para calibração). */
+        private val BUTTONS = listOf("✕", "○", "□", "△", "L1", "R1", "L2", "R2",
+            "OPTIONS", "L3", "R3", "↑", "↓", "←", "→")
+        /** código do botão padrão -> ação */
+        private val ACTIONS = listOf(0 to "Pular", 1 to "Agachar", 2 to "Recarregar", 3 to "Trocar arma",
+            4 to "Poder 1", 5 to "Poder 2", 6 to "Mirar", 7 to "Atirar", 9 to "Pausar", 10 to "Impulso",
+            11 to "Poder supremo", 12 to "Poder 3", 13 to "Poder 4", 14 to "Recentralizar", 15 to "Arma anterior")
+
         val CATEGORIES = listOf(
             Category("Lentes", listOf(
                 Option("lens", "Separação das lentes", 63f, 54f, 74f, 1f, " mm"),
                 Option("dist", "Distorção", 1f, 0f, 1.6f, 0.1f, "", 1),
                 Option("offsetY", "Centro vertical", 0f, -10f, 10f, 1f, " mm"),
                 Option("fov", "Campo de visão", 100f, 80f, 110f, 5f, "°"),
-                Option("ipd", "Distância entre os olhos", 64f, 54f, 74f, 1f, " mm"),
-                Option("res", "Resolução", 100f, 60f, 130f, 10f, "%")
+                Option("ipd", "Distância entre os olhos", 64f, 54f, 74f, 1f, " mm")
+            )),
+            Category("Tela", listOf(
+                Option("res", "Resolução 3D", 130f, 80f, 200f, 10f, "%"),
+                list("sharp", "Nitidez dos menus", 1, "Normal", "Alta", "Máxima"),
+                Option("imageSize", "Tamanho da imagem", 100f, 80f, 115f, 5f, "%"),
+                list("screen", "Brilho da tela", 0, "Automático", "25%", "50%", "75%", "100%"),
+                list("refresh", "Taxa de atualização", 1, "Padrão", "Máxima"),
+                toggle("divider", "Linha divisória", false),
+                toggle("mono", "Modo sem óculos", false)
             )),
             Category("Painéis", listOf(
                 Option("size", "Tamanho", 100f, 70f, 125f, 5f, "%"),
@@ -82,12 +111,21 @@ class Settings(context: Context) {
             )),
             Category("Jogo", listOf(
                 list("look", "Câmera", 0, "Giroscópio + controle", "Só giroscópio", "Só controle"),
-                Option("sens", "Sensibilidade do controle", 1f, 0.4f, 2.5f, 0.1f, "×", 1),
-                toggle("invertY", "Inverter eixo Y", false),
-                list("quality", "Qualidade gráfica", 1, "Leve", "Média", "Alta"),
+                list("quality", "Qualidade gráfica", 2, "Leve", "Média", "Alta", "Ultra", "Extrema"),
                 toggle("shadows", "Sombras", true),
-                Option("hud", "Tamanho do painel", 100f, 70f, 130f, 10f, "%")
-            ))
+                Option("hud", "Tamanho do painel", 100f, 70f, 130f, 10f, "%"),
+                toggle("aimToggle", "Mirar alternando", false)
+            )),
+            Category("Controle", listOf(
+                list("confirm", "Clicar nos menus", 0, "✕", "○"),
+                Option("sens", "Sensibilidade", 1f, 0.4f, 2.5f, 0.1f, "×", 1),
+                toggle("invertY", "Inverter eixo Y", false),
+                toggle("swapSticks", "Trocar os analógicos", false),
+                Option("deadzone", "Zona morta", 15f, 5f, 40f, 5f, "%")
+            )),
+            Category("Botões", ACTIONS.mapIndexed { i, (code, name) ->
+                Option("b$code", name, i.toFloat(), choices = BUTTONS)
+            })
         )
         private val byKey = CATEGORIES.flatMap { it.options }.associateBy { it.key }
     }

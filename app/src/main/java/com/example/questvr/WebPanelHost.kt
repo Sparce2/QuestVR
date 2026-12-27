@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -43,6 +44,10 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
     var onTextField: () -> Unit = {}
     private val defaultAgent: String
 
+    /** Maior tamanho 5:3 que cabe na tela: a página continua com 800x480 px CSS. */
+    val viewWidth: Int
+    val viewHeight: Int
+
     private var surface: Surface? = null
     private var running = false
     private val webView: WebView
@@ -59,7 +64,14 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
     init {
         setWillNotDraw(false)
         // Densidade 240 dpi => a página enxerga 800x480 px CSS, bom para ler em VR.
-        val config = Configuration(activity.resources.configuration).apply { densityDpi = 240 }
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        activity.windowManager.defaultDisplay.getRealMetrics(metrics)
+        val long = maxOf(metrics.widthPixels, metrics.heightPixels)
+        val short = minOf(metrics.widthPixels, metrics.heightPixels)
+        viewWidth = minOf(long, short * 5 / 3, 2000)
+        viewHeight = viewWidth * 3 / 5
+        val config = Configuration(activity.resources.configuration).apply { densityDpi = 240 * viewWidth / WIDTH }
         webView = object : WebView(activity.createConfigurationContext(config)) {
             // Impede o teclado do Android de cobrir a visão estéreo.
             override fun onCheckIsTextEditor() = false
@@ -84,7 +96,7 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
             }
         }
         defaultAgent = webView.settings.userAgentString
-        addView(webView, LayoutParams(WIDTH, HEIGHT))
+        addView(webView, LayoutParams(viewWidth, viewHeight))
         configure()
         webView.loadUrl(home())
     }
@@ -117,7 +129,7 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
 
     fun attach(texture: SurfaceTexture) = post {
         surface?.release()
-        texture.setDefaultBufferSize(WIDTH, HEIGHT)
+        texture.setDefaultBufferSize(viewWidth, viewHeight)
         surface = Surface(texture)
     }
 
@@ -157,12 +169,12 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
     fun click(u: Float, v: Float) = post {
         webView.requestFocus()
         val t = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, u * WIDTH, v * HEIGHT, 0)
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, u * viewWidth, v * viewHeight, 0)
         webView.dispatchTouchEvent(down)
         down.recycle()
         postDelayed({
             val up = MotionEvent.obtain(t, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP,
-                u * WIDTH, v * HEIGHT, 0)
+                u * viewWidth, v * viewHeight, 0)
             webView.dispatchTouchEvent(up)
             up.recycle()
             if (cfg.on("autoKeyboard")) postDelayed({

@@ -54,12 +54,9 @@ class GameActivity : Activity() {
                 val path = url.path?.removePrefix("/") ?: return null
                 return try {
                     var stream = assets.open(path)
-                    val cfg = Settings(this@GameActivity)
-                    val app = listOf("lens", "dist", "offsetY", "fov", "ipd", "look", "sens", "invertY",
-                        "quality", "shadows", "hud").joinToString(",") { "$it:${cfg[it]}" }
                     if (path == "game/index.html") {
                         val html = stream.bufferedReader().use { it.readText() }
-                        stream = ByteArrayInputStream(html.replaceFirst("<head>", "<head><script>window.APP_CFG={$app};</script>$SHIM").toByteArray())
+                        stream = ByteArrayInputStream(html.replaceFirst("<head>", "<head><script>window.APP_CFG=${Settings(this@GameActivity).gameConfig()};</script>$SHIM").toByteArray())
                     }
                     val mime = when (path.substringAfterLast('.')) {
                         "html" -> "text/html"

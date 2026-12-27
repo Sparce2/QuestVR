@@ -14,6 +14,7 @@ import android.util.DisplayMetrics
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.atan2
+import kotlin.concurrent.thread
 import kotlin.math.min
 import kotlin.math.tan
 import java.util.Locale
@@ -29,7 +30,7 @@ class VrRenderer(
     private val cfg: Settings
 ) : GLSurfaceView.Renderer {
 
-    private enum class Screen { MENU, BROWSER, SETTINGS }
+    private enum class Screen { MENU, BROWSER, SETTINGS, APPS }
 
     private val screenToLensMm = 42f
     private var eyeTan = 1.19f
@@ -46,6 +47,15 @@ class VrRenderer(
     private var panels = fixed
     private var screen = Screen.MENU
     private var tab = 0
+    private var page = 0
+    private lateinit var appsPanel: Panel
+    private var apps = emptyList<AppEntry>()
+    private val store = activity.getSharedPreferences("apps", Context.MODE_PRIVATE)
+    private var favorites = store.getStringSet("fav", emptySet())!!.toSet()
+    private var filter = 0
+    private var appPage = 0
+    private var editing = false
+    private var maxTexture = 2048
     private var clock = ""
     private var suppressGaze = true
 
@@ -112,6 +122,10 @@ class VrRenderer(
         lensProgram = Program(Shaders.LENS_VS, Shaders.LENS_FS)
 
         for (p in panels) { p.texture = 0; p.dirty = true }
+        fbo.fill(0)
+        val limit = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, limit, 0)
+        maxTexture = limit[0]
         webTexture = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         surfaceTexture?.release()
         surfaceTexture = SurfaceTexture(webTexture).also {
@@ -123,7 +137,11 @@ class VrRenderer(
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
         width = w
         height = h
-        eyeSize = min(h * 13 / 10, 1536)
+        buildTargets()
+    }
+
+    private fun buildTargets() {
+        eyeSize = min(height * cfg.int("res") / 100, min(2560, maxTexture))
         if (fbo[0] != 0 && GLES20.glIsFramebuffer(fbo[0])) {
             GLES20.glDeleteFramebuffers(2, fbo, 0)
             GLES20.glDeleteTextures(2, fboTexture, 0)
@@ -195,6 +213,10 @@ class VrRenderer(
         val hover = hit?.takeIf { it.panel === p }?.button?.id
         val active = mutableSetOf("tab:$tab")
         if (cfg.on("gaze")) active.add("gaze")
+        if (p === appsPanel) {
+            active.add("filter:$filter")
+            if (editing) favorites.forEach { active.add("app:$it") }
+        }
         if (typing) active.add("keyboard")
         if (shift) active.add("shift")
         if (editingAddress) active.add("address")
@@ -206,13 +228,15 @@ class VrRenderer(
     /** Recria os painéis que dependem das configurações e reaplica tamanhos. */
     private fun rebuild() {
         if (::menu.isInitialized) {
-            val old = intArrayOf(menu.texture, settingsPanel.texture)
-            GLES20.glDeleteTextures(2, old, 0)
+            val old = intArrayOf(menu.texture, settingsPanel.texture, appsPanel.texture)
+            GLES20.glDeleteTextures(3, old, 0)
         }
         val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
         menu = Ui.menu(clock, date, accent())
-        settingsPanel = Ui.settings(cfg, tab)
-        panels = fixed + menu + settingsPanel
+        settingsPanel = Ui.settings(cfg, tab, page)
+        appsPanel = Ui.apps(apps, favorites, filter, appPage, editing)
+        panels = fixed + menu + settingsPanel + appsPanel
+        Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
         for (p in panels) p.layout(size, cfg["distance"], cfg["height"] * 0.12f)
         hit = null
@@ -284,7 +308,7 @@ class VrRenderer(
         when {
             typing -> action("close")
             theater -> action("theater")
-            screen == Screen.SETTINGS -> show(Screen.MENU)
+            screen == Screen.SETTINGS || screen == Screen.APPS -> show(Screen.MENU)
             screen == Screen.BROWSER -> web.back()
         }
     }
@@ -300,7 +324,14 @@ class VrRenderer(
                 if (editingAddress) draft += s else web.type(s)
                 if (shift) { shift = false; Ui.layoutKeys(keyboard, symbols, shift) }
             }
-            id.startsWith("tab:") -> { tab = id.substring(4).toInt(); rebuild(); return }
+            id.startsWith("tab:") -> { tab = id.substring(4).toInt(); page = 0; rebuild(); return }
+            id == "page" -> { page++; rebuild(); return }
+            id == "apps" -> { show(Screen.APPS); loadApps(); return }
+            id.startsWith("filter:") -> { filter = id.substring(7).toInt(); editing = false; appPage = 0; rebuild(); return }
+            id == "edit" -> { editing = !editing; appPage = 0; suppressGaze = true; rebuild(); return }
+            id == "prev" -> { appPage--; rebuild(); return }
+            id == "next" -> { appPage++; rebuild(); return }
+            id.startsWith("app:") -> { openApp(id.substring(4)); return }
             id.startsWith("inc:") -> { adjust(id.substring(4), 1); return }
             id.startsWith("dec:") -> { adjust(id.substring(4), -1); return }
             id == "menu" -> { show(Screen.MENU); return }
@@ -336,16 +367,38 @@ class VrRenderer(
         refresh()
     }
 
+    private fun loadApps() {
+        thread {
+            val list = Apps.load(activity)
+            view.queueEvent { apps = list; rebuild() }
+        }
+    }
+
+    private fun openApp(id: String) {
+        if (editing) {
+            favorites = if (id in favorites) favorites - id else favorites + id
+            store.edit().putStringSet("fav", favorites).apply()
+            appsPanel.dirty = true
+        } else {
+            suppressGaze = true
+            activity.runOnUiThread { Apps.launch(activity, id) }
+        }
+    }
+
     private fun adjust(key: String, direction: Int) {
         cfg.change(key, direction)
         if (key == "res") rebuildTargets = true
+        if (key == "screen" || key == "refresh") applyScreen()
         if (key == "fov") updateProjection()
         if (key in listOf("search", "zoom", "desktop", "js")) web.applySettings()
         rebuild()
     }
 
+    private fun applyScreen() = activity.runOnUiThread { (activity as MainActivity).applyScreen() }
+
     private fun applyAll() {
         rebuildTargets = true
+        applyScreen()
         updateProjection()
         web.applySettings()
         rebuild()
@@ -355,6 +408,7 @@ class VrRenderer(
         val browsing = screen == Screen.BROWSER
         menu.visible = screen == Screen.MENU
         settingsPanel.visible = screen == Screen.SETTINGS
+        appsPanel.visible = screen == Screen.APPS
         toolbar.visible = browsing && !theater
         browser.visible = browsing && !theater
         theaterScreen.visible = browsing && theater
@@ -370,7 +424,7 @@ class VrRenderer(
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[eye])
         GLES20.glViewport(0, 0, eyeSize, eyeSize)
         GLES20.glDisable(GLES20.GL_BLEND)
-        val shiftX = cfg["ipd"] / 2000f * (if (eye == 0) 1 else -1)
+        val shiftX = if (cfg.on("mono")) 0f else cfg["ipd"] / 2000f * (if (eye == 0) 1 else -1)
 
         // Céu: usa apenas a rotação (inversa = transposta).
         for (c in 0..2) for (r in 0..2) invRot[c * 3 + r] = viewM[r * 4 + c]
@@ -449,15 +503,34 @@ class VrRenderer(
         lensProgram.attribute("aPos", quad, 2, 2, 0)
         GLES20.glUniform1i(lensProgram.uniform("uTex"), 0)
         GLES20.glUniform2f(lensProgram.uniform("uViewMm"), halfW, h)
-        GLES20.glUniform1f(lensProgram.uniform("uScreenToLens"), screenToLensMm)
         GLES20.glUniform1f(lensProgram.uniform("uTan"), eyeTan)
         GLES20.glUniform2f(lensProgram.uniform("uK"), 0.34f * cfg["dist"], 0.55f * cfg["dist"])
+        val image = cfg["imageSize"] / 100f
+        if (cfg.on("mono")) {
+            // Sem óculos: um olho só, tela inteira e sem distorção.
+            GLES20.glViewport(0, 0, width, height)
+            GLES20.glUniform2f(lensProgram.uniform("uViewMm"), halfW * 2, h)
+            GLES20.glUniform2f(lensProgram.uniform("uCenterMm"), halfW, h / 2)
+            GLES20.glUniform1f(lensProgram.uniform("uScreenToLens"), halfW / eyeTan)
+            GLES20.glUniform2f(lensProgram.uniform("uK"), 0f, 0f)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexture[0])
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            return
+        }
+        GLES20.glUniform1f(lensProgram.uniform("uScreenToLens"), screenToLensMm * image)
         for (eye in 0..1) {
             val cx = if (eye == 0) halfW - cfg["lens"] / 2 else cfg["lens"] / 2
             GLES20.glViewport(eye * width / 2, 0, width / 2, height)
             GLES20.glUniform2f(lensProgram.uniform("uCenterMm"), cx, h / 2 + cfg["offsetY"])
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexture[eye])
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        }
+        if (cfg.on("divider")) {
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glScissor(width / 2 - 2, 0, 4, height)
+            GLES20.glClearColor(0.5f, 0.5f, 0.5f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         }
     }
 

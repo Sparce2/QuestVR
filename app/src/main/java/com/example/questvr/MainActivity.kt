@@ -17,6 +17,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebPanelHost
     private lateinit var tracker: HeadTracker
     private lateinit var renderer: VrRenderer
+    private lateinit var cfg: Settings
     private var downTime = 0L
     private var stickScrollAt = 0L
 
@@ -34,7 +35,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
 
-        val cfg = Settings(this)
+        cfg = Settings(this)
         tracker = HeadTracker(this)
         glView = GLSurfaceView(this)
         web = WebPanelHost(this, cfg)
@@ -46,9 +47,21 @@ class MainActivity : Activity() {
 
         // A WebView fica ATRÁS da GLSurfaceView: ela é desenhada numa textura.
         val root = FrameLayout(this)
-        root.addView(web, FrameLayout.LayoutParams(WebPanelHost.WIDTH, WebPanelHost.HEIGHT))
+        root.addView(web, FrameLayout.LayoutParams(web.viewWidth, web.viewHeight))
         root.addView(glView, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        applyScreen()
+    }
+
+    /** Brilho e taxa de atualização escolhidos em Ajustes > Tela. */
+    @Suppress("DEPRECATION")
+    fun applyScreen() {
+        val level = cfg.int("screen")
+        val attributes = window.attributes
+        attributes.screenBrightness = if (level == 0) -1f else level * 0.25f
+        val fastest = windowManager.defaultDisplay.supportedModes.maxOf { it.refreshRate }
+        attributes.preferredRefreshRate = if (cfg.on("refresh")) fastest else 0f
+        window.attributes = attributes
     }
 
     override fun onResume() {
@@ -106,7 +119,13 @@ class MainActivity : Activity() {
 
     /** Controle Bluetooth / gamepad. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val action: (() -> Unit)? = when (event.keyCode) {
+        var code = event.keyCode
+        if (cfg.int("confirm") == 1) code = when (code) {
+            KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_BUTTON_B
+            KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BUTTON_A
+            else -> code
+        }
+        val action: (() -> Unit)? = when (code) {
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> ({ renderer.click() })
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> ({ renderer.back() })
             KeyEvent.KEYCODE_BUTTON_Y -> ({ renderer.recenter() })

@@ -19,7 +19,8 @@ import kotlin.math.sqrt
 
 class Button(
     val id: String, val rect: RectF, val label: String = "", val icon: String = "",
-    val sub: String = "", val color: Int = 0, val repeat: Boolean = false
+    val sub: String = "", val color: Int = 0, val repeat: Boolean = false,
+    val image: Bitmap? = null
 )
 
 class Hit(val panel: Panel, val u: Float, val v: Float, val distance: Float, val button: Button?)
@@ -40,8 +41,9 @@ class Panel(
     private var height = 0f
     private var centerY = 0f
     private var radius = baseRadius
-    val bitmap: Bitmap? = if (isWeb) null else Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
-    private val canvas = bitmap?.let { Canvas(it) }
+    var bitmap: Bitmap? = null
+        private set
+    private var canvas: Canvas? = null
 
     val vertexCount = (SEGMENTS + 1) * 2
     /** x, y, z, u, v */
@@ -82,13 +84,22 @@ class Panel(
     }
 
     fun paint(hover: String?, address: String, active: Set<String>, accent: Int) {
+        if (isWeb) return
+        val w = (pw * sharpness).toInt()
+        if (bitmap?.width != w) {
+            bitmap = Bitmap.createBitmap(w, (ph * sharpness).toInt(), Bitmap.Config.ARGB_8888)
+            canvas = Canvas(bitmap!!)
+        }
         val c = canvas ?: return
+        c.setMatrix(null)
         c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR)
+        c.scale(sharpness, sharpness)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         decor?.invoke(c, p)
         for (b in buttons) {
             p.reset(); p.isAntiAlias = true
             if (b.sub.isNotEmpty()) { drawCard(c, p, b, b.id == hover); continue }
+            if (b.image != null) { drawApp(c, p, b, b.id == hover, b.id in active, accent); continue }
             val isAddress = b.id == "address"
             p.color = when {
                 b.id == hover -> Color.argb(120, 255, 255, 255)
@@ -120,6 +131,20 @@ class Panel(
         dirty = false
     }
 
+    private fun drawApp(c: Canvas, p: Paint, b: Button, hovered: Boolean, marked: Boolean, accent: Int) {
+        p.color = if (hovered) Color.argb(110, 255, 255, 255) else if (marked) accent else Color.argb(35, 255, 255, 255)
+        c.drawRoundRect(b.rect, 30f, 30f, p)
+        val x = b.rect.centerX()
+        p.isFilterBitmap = true
+        p.color = Color.WHITE
+        c.drawBitmap(b.image!!, null, RectF(x - 58f, b.rect.top + 16f, x + 58f, b.rect.top + 132f), p)
+        p.textAlign = Paint.Align.CENTER
+        p.textSize = 24f
+        var text = b.label
+        while (text.length > 1 && p.measureText(text) > b.rect.width() - 16f) text = text.dropLast(1)
+        c.drawText(text, x, b.rect.bottom - 18f, p)
+    }
+
     /** Cartão grande do menu: degradê, ícone, título e descrição. */
     private fun drawCard(c: Canvas, p: Paint, b: Button, hovered: Boolean) {
         val r = RectF(b.rect)
@@ -139,9 +164,10 @@ class Panel(
         p.textAlign = Paint.Align.CENTER
         p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         p.textSize = 42f
+        p.textSize = 38f
         c.drawText(b.label, r.centerX(), r.top + 285f, p)
         p.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        p.textSize = 26f
+        p.textSize = 23f
         p.color = Color.argb(200, 255, 255, 255)
         b.sub.split("\n").forEachIndexed { i, line -> c.drawText(line, r.centerX(), r.top + 335f + i * 34f, p) }
     }
@@ -210,5 +236,9 @@ class Panel(
         p.style = Paint.Style.FILL
     }
 
-    companion object { private const val SEGMENTS = 48 }
+    companion object {
+        private const val SEGMENTS = 48
+        /** Pixels de textura por unidade de layout. */
+        @Volatile var sharpness = 1.5f
+    }
 }
