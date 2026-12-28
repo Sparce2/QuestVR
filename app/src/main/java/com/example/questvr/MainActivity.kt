@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        renderer.shutdownPc()
         web.destroy()
         super.onDestroy()
     }
