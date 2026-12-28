@@ -33,6 +33,22 @@ tracking pelo Cardboard SDK (https://github.com/googlevr/cardboard).
 Sem Android Studio: envie o conteúdo desta pasta para um repositório no GitHub
 (inclusive `.github`). A aba Actions gera o APK para baixar.
 
+## Jogar no PC (aba PC)
+
+Com o programa **Quest VR PC** aberto no computador (repositório
+`Sparce2/Quest-vr-pc`, botão Ligar servidor) e os dois na mesma rede
+(Wi-Fi 5 GHz ou cabo USB), abra a aba **PC** no menu e toque em
+Conectar. Dois modos, trocáveis sem desconectar:
+
+- **Tela plana**: monitor gigante no VR para jogos sem suporte 360°
+  (ex. Death Stranding). A cabeça não gira a câmera do jogo.
+- **360° Imersivo**: tela larga e envolvente e a cabeça gira a câmera
+  (ex. Minecraft). Ande pelo controle ou teclado.
+
+A barra da tela do PC mostra vídeo FPS, ping e quadros descartados.
+Quadro atrasado é descartado em todas as filas para não acumular
+atraso; se travar, use cabo USB ou o perfil Desempenho no PC.
+
 ## Uso
 - Olhar fixo: 1,3 s nos botões, 2 s na página (o ícone do olho desliga).
 - Toque curto na tela: clicar. Toque longo: recentralizar.
