@@ -28,7 +28,9 @@ import java.util.concurrent.atomic.AtomicReference
 class PcClient(
     context: Context,
     private val onFrame: (Bitmap) -> Unit,
-    private val onStatus: (String, Boolean) -> Unit
+    private val onStatus: (String, Boolean) -> Unit,
+    private val onMode: (String) -> Unit = {},
+    private val onStats: (String) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
 
@@ -61,6 +63,13 @@ class PcClient(
     private val outbox = ArrayBlockingQueue<ByteArray>(64)
     /** Só a pose mais nova importa; as antigas são substituídas. */
     private val pendingPose = AtomicReference<ByteArray?>(null)
+    /** Só o quadro comprimido mais novo importa; o atrasado é descartado. */
+    private val pendingJpeg = AtomicReference<ByteArray?>(null)
+    @Volatile var mode: String = "immersive"
+        private set
+    @Volatile private var pingMs = -1L
+    @Volatile private var decodedFrames = 0L
+    @Volatile private var droppedFrames = 0L
 
     /** Procura o PC na rede local (broadcast UDP). Bloqueia: fora da UI/GL. */
     private fun discover(timeoutMs: Int = 2500): ServerInfo? {
@@ -118,17 +127,23 @@ class PcClient(
                 onStatus("Conectando em ${server.name} (${server.host}:${server.tcpPort})…", false)
                 val s = Socket()
                 s.tcpNoDelay = true
+                // Buffers pequenos: nada de quadro velho esperando na fila.
+                s.receiveBufferSize = 64 * 1024
+                s.sendBufferSize = 32 * 1024
                 s.connect(InetSocketAddress(server.host, server.tcpPort), 5000)
                 if (!running || gen != generation) { s.close(); return@Thread }
                 socket = s
-                val input = DataInputStream(s.getInputStream().buffered())
+                val input = DataInputStream(s.getInputStream().buffered(32 * 1024))
                 startWriter(s, gen)
+                startDecoder(gen)
+                startPing(gen)
 
                 val hello = JSONObject()
                     .put("device", "QuestVR")
                     .put("protocol", PROTOCOL_VERSION)
                     .put("screenWidth", 2400)
                     .put("screenHeight", 1080)
+                    .put("mode", mode)
                 enqueue(TYPE_HELLO, hello.toString().toByteArray(Charsets.UTF_8))
 
                 while (running && gen == generation) {
@@ -142,10 +157,26 @@ class PcClient(
                             connected = true
                             val json = runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull()
                             val name = json?.optString("server", server.name) ?: server.name
+                            json?.optString("mode")?.takeIf { it == "flat" || it == "immersive" }
+                                ?.let { mode = it; onMode(it) }
                             onStatus("Conectado ao PC ($name). Bom jogo!", true)
                         }
-                        TYPE_VIDEO -> decodeFrame(payload)?.let(onFrame)
+                        TYPE_VIDEO -> {
+                            // Não decodifica aqui: a leitura da rede nunca espera.
+                            if (pendingJpeg.getAndSet(payload) != null) droppedFrames++
+                        }
                         TYPE_PING -> enqueue(TYPE_PONG, payload)
+                        TYPE_PONG -> if (payload.size == 8) {
+                            pingMs = System.currentTimeMillis() -
+                                ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).long
+                        }
+                        TYPE_CONTROL -> {
+                            val json = runCatching { JSONObject(String(payload, Charsets.UTF_8)) }.getOrNull()
+                            if (json?.optString("action") == "mode") {
+                                json.optString("value").takeIf { it == "flat" || it == "immersive" }
+                                    ?.let { mode = it; onMode(it) }
+                            }
+                        }
                         TYPE_BYE -> break
                     }
                 }
@@ -171,7 +202,7 @@ class PcClient(
     private fun startWriter(s: Socket, gen: Int) {
         Thread({
             try {
-                val out = s.getOutputStream().buffered()
+                val out = s.getOutputStream().buffered(16 * 1024)
                 while (running && gen == generation && !s.isClosed) {
                     val msg = outbox.poll(5, TimeUnit.MILLISECONDS)
                     if (msg != null) { out.write(msg); out.flush() }
@@ -183,6 +214,54 @@ class PcClient(
                 try { s.close() } catch (_: Exception) { }
             }
         }, "questvr-pc-writer").apply { isDaemon = true }.start()
+    }
+
+    /** Decodifica só o quadro mais novo, fora da thread de rede e da GL. */
+    private fun startDecoder(gen: Int) {
+        Thread({
+            var lastReport = System.currentTimeMillis()
+            var lastCount = 0L
+            while (running && gen == generation) {
+                val payload = pendingJpeg.getAndSet(null)
+                if (payload == null) {
+                    try { Thread.sleep(2) } catch (_: InterruptedException) { break }
+                    continue
+                }
+                decodeFrame(payload)?.let { decodedFrames++; onFrame(it) }
+                val now = System.currentTimeMillis()
+                if (now - lastReport >= 1000) {
+                    val fps = (decodedFrames - lastCount) * 1000 / (now - lastReport)
+                    lastReport = now
+                    lastCount = decodedFrames
+                    onStats("Vídeo $fps FPS" +
+                        (if (pingMs >= 0) " · ping $pingMs ms" else "") +
+                        " · descartados $droppedFrames")
+                }
+            }
+        }, "questvr-pc-decoder").apply { isDaemon = true }.start()
+    }
+
+    private fun startPing(gen: Int) {
+        Thread({
+            while (running && gen == generation) {
+                try { Thread.sleep(1000) } catch (_: InterruptedException) { break }
+                if (!connected) continue
+                val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .putLong(System.currentTimeMillis()).array()
+                enqueue(TYPE_PING, payload)
+            }
+        }, "questvr-pc-ping").apply { isDaemon = true }.start()
+    }
+
+    /** Troca Tela plana / 360 e avisa o PC, sem desconectar. */
+    fun sendMode(newMode: String) {
+        if (newMode != "flat" && newMode != "immersive") return
+        mode = newMode
+        if (connected) enqueue(
+            TYPE_CONTROL,
+            JSONObject().put("action", "mode").put("value", newMode)
+                .toString().toByteArray(Charsets.UTF_8)
+        )
     }
 
     /** Chame a cada quadro; não bloqueia. Quaternion + yaw/pitch/roll em graus. */
@@ -235,7 +314,12 @@ class PcClient(
     private fun decodeFrame(payload: ByteArray): Bitmap? {
         if (payload.size <= 12) return null
         // Cabeçalho: [8B timestamp][2B largura][2B altura][JPEG]
-        return BitmapFactory.decodeByteArray(payload, 12, payload.size - 12)
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = 1
+            inDither = false
+        }
+        return BitmapFactory.decodeByteArray(payload, 12, payload.size - 12, options)
     }
 
     private fun readIntLe(input: DataInputStream): Int {
