@@ -109,17 +109,27 @@ object Ui {
         footer("reset", 900f, 280f, "Restaurar padrões")
     }
 
-    /** Tela do PC: o vídeo do computador, grande e curvo como o cinema. */
-    fun pcScreen() = Panel(1280, 720, 90f, 0f)
+    /** Tela do PC: vídeo do computador. Tela plana = monitor; 360 = envolvente. */
+    fun pcScreen() = Panel(1920, 1080, 90f, 0f)
 
-    fun pcBar() = Panel(760, 110, 40f, -1.75f, baseRadius = 2.9f).apply {
-        buttons.add(Button("menu", RectF(20f, 13f, 240f, 97f), "← Menu"))
-        buttons.add(Button("recenter", RectF(260f, 13f, 500f, 97f), "Centralizar"))
-        buttons.add(Button("pcDisconnect", RectF(520f, 13f, 740f, 97f), "Desconectar"))
+    fun pcBar(mode: String, stats: () -> String) = Panel(1100, 110, 52f, -1.75f, baseRadius = 2.9f).apply {
+        decor = { c, p ->
+            p.color = Color.argb(200, 140, 230, 255)
+            p.textSize = 26f
+            p.textAlign = Paint.Align.CENTER
+            c.drawText(stats(), 550f, 104f, p)
+        }
+        buttons.add(Button("menu", RectF(16f, 10f, 196f, 78f), "← Menu"))
+        buttons.add(Button("pcModeFlat", RectF(212f, 10f, 452f, 78f),
+            if (mode == "flat") "● Tela plana" else "Tela plana"))
+        buttons.add(Button("pcMode360", RectF(468f, 10f, 708f, 78f),
+            if (mode == "immersive") "● 360°" else "360°"))
+        buttons.add(Button("recenter", RectF(724f, 10f, 904f, 78f), "Centralizar"))
+        buttons.add(Button("pcDisconnect", RectF(920f, 10f, 1084f, 78f), "Sair"))
     }
 
     /** Aba PC: status da conexão e como conectar no Quest VR PC. */
-    fun pc(status: String, connected: Boolean, ip: String, accent: Int) =
+    fun pc(status: String, connected: Boolean, ip: String, accent: Int, mode: String = "immersive") =
         Panel(1200, 850, 74f, 0f).also { panel ->
             panel.decor = { c, p ->
                 p.color = Color.WHITE
@@ -146,9 +156,13 @@ object Ui {
                 if (ip.isNotEmpty()) {
                     p.color = Color.argb(190, 255, 255, 255)
                     p.textSize = 30f
-                    c.drawText("IP do PC: $ip", 60f, 640f, p)
+                    c.drawText("IP do PC: $ip", 60f, 562f, p)
                 }
             }
+            panel.buttons.add(Button("pcModeFlat", RectF(60f, 575f, 580f, 660f),
+                if (mode == "flat") "● 🖥 Tela plana" else "🖥 Tela plana"))
+            panel.buttons.add(Button("pcMode360", RectF(610f, 575f, 1140f, 660f),
+                if (mode == "immersive") "● 🥽 360° Imersivo" else "🥽 360° Imersivo"))
             panel.buttons.add(Button("pcConnect", RectF(60f, 680f, 500f, 785f),
                 if (connected) "Reconectar" else "▶ Conectar ao PC"))
             panel.buttons.add(Button("pcIp", RectF(530f, 680f, 860f, 785f), "Digitar IP"))
