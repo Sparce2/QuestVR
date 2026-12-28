@@ -42,6 +42,13 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
 
     fun stop() = manager.unregisterListener(this)
 
+    /** Quaternion atual da cabeça como (x, y, z, w), para enviar ao PC. */
+    @Synchronized
+    fun quaternion(out: FloatArray) {
+        out[0] = quat[1]; out[1] = quat[2]; out[2] = quat[3]
+        out[3] = if (hasData) quat[0] else 1f
+    }
+
     @Synchronized
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) {
