@@ -28,7 +28,7 @@ class Hit(val panel: Panel, val u: Float, val v: Float, val distance: Float, val
 /** Painel curvo: um pedaço de cilindro centrado no usuário. */
 class Panel(
     val pw: Int, val ph: Int,
-    private val widthDeg: Float, private val baseY: Float,
+    var widthDeg: Float, private val baseY: Float,
     private val baseRadius: Float = 3f, val isWeb: Boolean = false
 ) {
     var visible = true
