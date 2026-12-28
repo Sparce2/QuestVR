@@ -45,8 +45,8 @@ class VrRenderer(
     private val dock = Ui.dock()
     private val keyboard = Ui.keyboard()
     private val pcScreenPanel = Ui.pcScreen()
-    private val pcBar = Ui.pcBar()
-    private val fixed = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard, pcScreenPanel, pcBar)
+    private lateinit var pcBar: Panel
+    private val fixed get() = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard, pcScreenPanel)
     private lateinit var menu: Panel
     private lateinit var settingsPanel: Panel
     private var panels = fixed
@@ -61,6 +61,9 @@ class VrRenderer(
     @Volatile private var pcConnected = false
     private var pcIp = ""
     private var editingPcIp = false
+    /** "flat" = tela plana (Death Stranding); "immersive" = 360 (Minecraft). */
+    private var pcMode = "immersive"
+    private var pcStats = ""
     @Volatile private var pendingPcBitmap: Bitmap? = null
     private var pcBitmap: Bitmap? = null
     private var pcTexWidth = 0
@@ -86,6 +89,23 @@ class VrRenderer(
                 pcStatus = message
                 pcConnected = connected
                 if (screen == Screen.PC) rebuild() else refresh()
+            }
+        },
+        onMode = { mode ->
+            view.queueEvent {
+                if (pcMode != mode) {
+                    pcMode = mode
+                    store.edit().putString("pcMode", mode).apply()
+                    rebuild()
+                }
+            }
+        },
+        onStats = { stats ->
+            view.queueEvent {
+                if (pcStats != stats) {
+                    pcStats = stats
+                    if (::pcBar.isInitialized) pcBar.dirty = true
+                }
             }
         })
     private var apps = emptyList<AppEntry>()
@@ -160,6 +180,8 @@ class VrRenderer(
             }
         }
         Ui.layoutKeys(keyboard, symbols, shift)
+        pcMode = store.getString("pcMode", "immersive") ?: "immersive"
+        pcClient.sendMode(pcMode)
         rebuild()
     }
 
@@ -285,7 +307,8 @@ class VrRenderer(
             pcBitmap = next
             pcScreenPanel.dirty = true
         }
-        if (!pcConnected || screen != Screen.PC) return
+        // Tela plana: a cabeca nao gira a camera do jogo.
+        if (!pcConnected || screen != Screen.PC || pcMode != "immersive") return
         tracker.quaternion(pcQuat)
         val yawDeg = Math.toDegrees(atan2(forward[0].toDouble(), -forward[2].toDouble())).toFloat()
         val pitchDeg = Math.toDegrees(asin(forward[1].coerceIn(-1f, 1f).toDouble())).toFloat()
@@ -298,6 +321,17 @@ class VrRenderer(
         pcStatus = if (host.isNullOrBlank()) "Procurando o PC na rede…" else "Conectando em $host…"
         rebuild()
         pcClient.connect(host)
+    }
+
+    private fun setPcMode(mode: String) {
+        pcMode = mode
+        store.edit().putString("pcMode", mode).apply()
+        pcClient.sendMode(mode)
+        pcStatus = if (mode == "flat")
+            "Modo Tela plana: monitor gigante no VR (jogos sem 360, ex. Death Stranding)."
+        else
+            "Modo 360°: a cabeça gira a câmera do jogo (ex. Minecraft)."
+        rebuild()
     }
 
     private fun disconnectPc() {
@@ -317,9 +351,15 @@ class VrRenderer(
             // O vídeo do PC vai direto para a textura, sem passar pelo paint.
             val bitmap = pcBitmap ?: return
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
+                GLES20.GL_LINEAR_MIPMAP_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
+                GLES20.GL_LINEAR)
             if (pcTexWidth == bitmap.width && pcTexHeight == bitmap.height)
                 GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
             else GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            // Mipmaps: menos serrilhado/chiado nas bordas do painel curvo.
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
             pcTexWidth = bitmap.width
             pcTexHeight = bitmap.height
             p.dirty = false
@@ -346,7 +386,7 @@ class VrRenderer(
     /** Recria os painéis que dependem das configurações e reaplica tamanhos. */
     private fun rebuild() {
         if (::menu.isInitialized) {
-            val old = intArrayOf(menu.texture, settingsPanel.texture, appsPanel.texture, pcPanel.texture)
+            val old = intArrayOf(menu.texture, settingsPanel.texture, appsPanel.texture, pcPanel.texture, pcBar.texture)
             GLES20.glDeleteTextures(old.size, old, 0)
         }
         val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
@@ -354,12 +394,22 @@ class VrRenderer(
         settingsPanel = Ui.settings(cfg, tab, page)
         val listed = if (apps.isEmpty()) apps else Apps.cinema(apps) + apps
         appsPanel = Ui.apps(listed, favorites, filter, appPage, editing, notice)
-        pcPanel = Ui.pc(pcStatus, pcConnected, if (editingPcIp) draft else pcIp, accent())
-        panels = fixed + menu + settingsPanel + appsPanel + pcPanel
+        pcPanel = Ui.pc(pcStatus, pcConnected, if (editingPcIp) draft else pcIp, accent(), pcMode)
+        pcBar = Ui.pcBar(pcMode) { pcStats }
+        panels = fixed + pcBar + menu + settingsPanel + appsPanel + pcPanel
         Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
         theaterScreen.flat = cfg.int("shape") == 0
-        for (p in panels) p.layout(if (p === theaterScreen || p === pcScreenPanel) cfg["cinemaSize"] / 90f else size,
+        // Tela plana: monitor confortavel na frente. 360: bem mais largo e
+        // envolvente, para a cabeca girar a camera dentro do jogo.
+        pcScreenPanel.flat = pcMode == "flat"
+        pcScreenPanel.widthDeg = if (pcMode == "flat") 72f else 112f
+        for (p in panels) p.layout(
+            when {
+                p === pcScreenPanel -> if (pcMode == "flat") cfg["cinemaSize"] / 90f else 1.15f
+                p === theaterScreen -> cfg["cinemaSize"] / 90f
+                else -> size
+            },
             cfg["distance"], cfg["height"] * 0.12f)
         hit = null
         refresh()
@@ -456,6 +506,8 @@ class VrRenderer(
             id == "apps" -> { show(Screen.APPS); loadApps(); return }
             id == "pc" -> { show(Screen.PC); return }
             id == "pcConnect" -> { connectPc(null); return }
+            id == "pcModeFlat" -> { setPcMode("flat"); return }
+            id == "pcMode360" -> { setPcMode("immersive"); return }
             id == "pcDisconnect" -> { disconnectPc(); rebuild(); return }
             id == "pcIp" -> {
                 typing = true; editingPcIp = true; editingAddress = false
