@@ -29,6 +29,10 @@ object Apps {
         Site("Reddit", "https://www.reddit.com/", 0xFFF76707.toInt(), listOf("com.reddit.frontpage")),
         Site("Pinterest", "https://www.pinterest.com/", 0xFFC92A2A.toInt(), listOf("com.pinterest")),
         Site("Telegram", "https://web.telegram.org/", 0xFF228BE6.toInt(), listOf("org.telegram.messenger")),
+        Site("Discord", "https://discord.com/app", 0xFF5865F2.toInt(), listOf("com.discord")),
+        Site("Spotify", "https://open.spotify.com/", 0xFF1DB954.toInt(), listOf("com.spotify.music")),
+        Site("Gmail", "https://mail.google.com/", 0xFFEA4335.toInt(), listOf("com.google.android.gm")),
+        Site("Maps", "https://www.google.com/maps", 0xFF34A853.toInt(), listOf("com.google.android.apps.maps")),
         Site("Kwai", "https://www.kwai.com/", 0xFFFD7E14.toInt(), listOf("com.kwai.video"))
     )
 

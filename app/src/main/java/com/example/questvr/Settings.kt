@@ -45,7 +45,7 @@ class Settings(context: Context) {
 
     /** Valores que o jogo (assets/game/js/vr.js) usa. */
     fun gameConfig(): String = (listOf("lens", "dist", "offsetY", "fov", "ipd", "look", "sens", "invertY",
-        "quality", "shadows", "hud", "aimToggle", "confirm", "swapSticks", "deadzone", "fps", "shadowRate") +
+        "quality", "shadows", "hud", "aimToggle", "confirm", "swapSticks", "deadzone", "fps", "aimHelp", "dynRes") +
         CATEGORIES.last().options.map { it.key }).joinToString(",", "{", "}") { "$it:${get(it)}" }
 
     fun reset() {
@@ -119,7 +119,6 @@ class Settings(context: Context) {
             Category("Desempenho", listOf(
                 toggle("fps", "Mostrar FPS", false),
                 list("webFps", "Fluidez do navegador", 0, "30 fps", "60 fps"),
-                list("shadowRate", "Sombras do jogo", 1, "Todo quadro", "Econômico"),
                 toggle("sustain", "Desempenho constante", false)
             )),
             Category("Navegador", listOf(
@@ -134,7 +133,9 @@ class Settings(context: Context) {
                 list("quality", "Qualidade gráfica", 2, "Leve", "Média", "Alta", "Ultra", "Extrema"),
                 toggle("shadows", "Sombras", true),
                 Option("hud", "Tamanho do painel", 100f, 70f, 130f, 10f, "%"),
-                toggle("aimToggle", "Mirar alternando", false)
+                toggle("aimToggle", "Mirar alternando", false),
+                toggle("aimHelp", "Ajuda de mira", true),
+                toggle("dynRes", "Resolução dinâmica", true)
             )),
             Category("Controle", listOf(
                 list("confirm", "Clicar nos menus", 0, "✕", "○"),

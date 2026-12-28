@@ -138,7 +138,7 @@ object Ui {
         panel.dirty = true
     }
 
-    fun apps(apps: List<AppEntry>, favorites: Set<String>, filter: Int, page: Int, editing: Boolean) =
+    fun apps(apps: List<AppEntry>, favorites: Set<String>, filter: Int, page: Int, editing: Boolean, notice: String) =
         Panel(1200, 850, 74f, 0f).also { panel ->
             val shown = apps.filter {
                 if (filter == 0) it.id.startsWith("web:")
@@ -158,6 +158,11 @@ object Ui {
                     else -> ""
                 }
                 c.drawText(message, 600f, 420f, p)
+                if (notice.isNotEmpty()) {
+                    p.color = Color.rgb(255, 190, 60)
+                    c.drawText(notice, 600f, 738f, p)
+                    p.color = Color.WHITE
+                }
                 c.drawText("${current + 1}/$pages", 600f, 795f, p)
             }
             listOf("🎬 Cinema", "★ Favoritos", "Jogos", "Todos").forEachIndexed { i, name ->

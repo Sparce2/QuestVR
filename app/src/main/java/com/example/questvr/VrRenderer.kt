@@ -56,6 +56,8 @@ class VrRenderer(
     private var filter = 0
     private var appPage = 0
     private var editing = false
+    private var pendingExit = ""
+    private var notice = ""
     private var maxTexture = 2048
     private var clock = ""
     private var fpsText = ""
@@ -264,7 +266,7 @@ class VrRenderer(
         menu = Ui.menu({ clock }, { fpsText }, date, accent())
         settingsPanel = Ui.settings(cfg, tab, page)
         val listed = if (apps.isEmpty()) apps else Apps.cinema(apps) + apps
-        appsPanel = Ui.apps(listed, favorites, filter, appPage, editing)
+        appsPanel = Ui.apps(listed, favorites, filter, appPage, editing, notice)
         panels = fixed + menu + settingsPanel + appsPanel
         Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
@@ -277,6 +279,8 @@ class VrRenderer(
 
     private fun show(next: Screen) {
         screen = next
+        pendingExit = ""
+        notice = ""
         typing = false
         editingAddress = false
         theater = false
@@ -418,7 +422,18 @@ class VrRenderer(
         suppressGaze = true
         val site = Apps.webFor(id)
         if (site == null) {
-            activity.runOnUiThread { Apps.launch(activity, id) } // sem versão web: abre fora do VR
+            // Sem versão web: só sai do VR se a pessoa escolher o mesmo app de novo.
+            if (pendingExit != id) {
+                pendingExit = id
+                val name = apps.firstOrNull { it.id == id }?.name ?: "Este app"
+                notice = "$name só abre fora do VR. Escolha de novo para sair."
+                rebuild()
+                return
+            }
+            pendingExit = ""
+            notice = ""
+            rebuild()
+            activity.runOnUiThread { Apps.launch(activity, id) }
             return
         }
         // Abre na tela de cinema, dentro do VR.
