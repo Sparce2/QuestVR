@@ -3,6 +3,7 @@ package com.example.questvr
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -39,7 +40,9 @@ class GameActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setSustainedPerformanceMode(Settings(this).on("sustain"))
         web = WebView(this)
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true // créditos e calibração
@@ -145,7 +148,16 @@ class GameActivity : Activity() {
         return true
     }
 
+    private var pending = false
+
+    /** O controle gera centenas de eventos por segundo; o jogo só precisa de um por quadro. */
     private fun send() {
+        if (pending) return
+        pending = true
+        Choreographer.getInstance().postFrameCallback { pending = false; flush() }
+    }
+
+    private fun flush() {
         val pressed = keys.copyOf()
         if (leftTrigger > 0.4f) pressed[6] = true
         if (rightTrigger > 0.4f) pressed[7] = true

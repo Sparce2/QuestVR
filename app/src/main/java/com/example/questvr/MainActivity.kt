@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         val fastest = windowManager.defaultDisplay.supportedModes.maxOf { it.refreshRate }
         attributes.preferredRefreshRate = if (cfg.on("refresh")) fastest else 0f
         window.attributes = attributes
+        window.setSustainedPerformanceMode(cfg.on("sustain"))
     }
 
     override fun onResume() {

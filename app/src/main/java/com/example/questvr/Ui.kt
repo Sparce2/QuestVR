@@ -19,9 +19,13 @@ object Ui {
     /** Navegador ampliado para o modo teatro. */
     fun theater() = Panel(WebPanelHost.WIDTH, WebPanelHost.HEIGHT, 90f, 0f, isWeb = true)
 
-    fun theaterBar() = Panel(420, 110, 22f, -1.75f, baseRadius = 2.9f).apply {
-        buttons.add(Button("theater", RectF(16f, 14f, 200f, 96f), "Sair"))
-        buttons.add(Button("recenter", RectF(220f, 14f, 404f, 96f), "Centrar"))
+    fun theaterBar() = Panel(760, 110, 40f, -1.75f, baseRadius = 2.9f).apply {
+        var x = 20f
+        for (id in listOf("back", "up", "down", "keyboard", "recenter")) {
+            buttons.add(Button(id, RectF(x, 13f, x + 84, 97f), icon = id))
+            x += 104f
+        }
+        buttons.add(Button("theater", RectF(560f, 14f, 740f, 96f), "✕ Sair"))
     }
 
     fun dock() = Panel(1000, 140, 55f, -1.4f, baseRadius = 2.9f).apply {
@@ -32,7 +36,7 @@ object Ui {
         }
     }
 
-    fun menu(time: String, date: String, accent: Int) = Panel(1200, 800, 72f, 0f).also { panel ->
+    fun menu(time: () -> String, fps: () -> String, date: String, accent: Int) = Panel(1200, 800, 72f, 0f).also { panel ->
         panel.decor = { c, p ->
             p.color = Color.WHITE
             p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -43,11 +47,13 @@ object Ui {
             p.textAlign = Paint.Align.RIGHT
             p.color = Color.WHITE
             p.textSize = 66f
-            c.drawText(time, 1140f, 95f, p)
+            c.drawText(time(), 1140f, 95f, p)
             p.typeface = Typeface.DEFAULT
             p.textSize = 28f
             p.color = Color.argb(190, 255, 255, 255)
             c.drawText(date, 1140f, 138f, p)
+            p.textAlign = Paint.Align.LEFT
+            c.drawText(fps(), 230f, 144f, p)
         }
         fun card(id: String, x: Float, label: String, sub: String, icon: String, color: Int) =
             panel.buttons.add(Button(id, RectF(x, 180f, x + 268, 640f), label, icon, sub, color))
@@ -85,8 +91,8 @@ object Ui {
             }
         }
         Settings.CATEGORIES.forEachIndexed { i, cat ->
-            val y = 120f + i * 78f
-            panel.buttons.add(Button("tab:$i", RectF(36f, y, 284f, y + 68f), cat.title))
+            val y = 120f + i * 64f
+            panel.buttons.add(Button("tab:$i", RectF(36f, y, 284f, y + 58f), cat.title))
         }
         options.forEachIndexed { i, o ->
             val y = 126f + i * 100f
@@ -135,7 +141,9 @@ object Ui {
     fun apps(apps: List<AppEntry>, favorites: Set<String>, filter: Int, page: Int, editing: Boolean) =
         Panel(1200, 850, 74f, 0f).also { panel ->
             val shown = apps.filter {
-                editing || when (filter) { 0 -> it.id in favorites; 1 -> it.game; else -> true }
+                if (filter == 0) it.id.startsWith("web:")
+                else !it.id.startsWith("web:") &&
+                    (editing || when (filter) { 1 -> it.id in favorites; 2 -> it.game; else -> true })
             }
             val pages = maxOf(1, (shown.size + 14) / 15)
             val current = Math.floorMod(page, pages)
@@ -145,17 +153,18 @@ object Ui {
                 p.textAlign = Paint.Align.CENTER
                 val message = when {
                     apps.isEmpty() -> "Carregando…"
+                    filter == 0 -> ""
                     shown.isEmpty() -> "Nada aqui ainda. Toque em ★ Escolher favoritos."
                     else -> ""
                 }
                 c.drawText(message, 600f, 420f, p)
                 c.drawText("${current + 1}/$pages", 600f, 795f, p)
             }
-            listOf("★ Favoritos", "Jogos", "Todos").forEachIndexed { i, name ->
-                val x = 40f + i * 250f
-                panel.buttons.add(Button("filter:$i", RectF(x, 25f, x + 235, 105f), name))
+            listOf("🎬 Cinema", "★ Favoritos", "Jogos", "Todos").forEachIndexed { i, name ->
+                val x = 30f + i * 195f
+                panel.buttons.add(Button("filter:$i", RectF(x, 25f, x + 185, 105f), name))
             }
-            panel.buttons.add(Button("edit", RectF(800f, 25f, 1160f, 105f),
+            panel.buttons.add(Button("edit", RectF(820f, 25f, 1170f, 105f),
                 if (editing) "✓ Concluir" else "★ Escolher favoritos"))
             shown.drop(current * 15).take(15).forEachIndexed { i, app ->
                 val x = 40f + (i % 5) * 226f

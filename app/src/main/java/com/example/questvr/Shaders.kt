@@ -75,6 +75,7 @@ uniform mat4 uTexMatrix;
 uniform vec2 uSize;
 uniform float uRadius;
 uniform float uGlass;
+uniform vec4 uHover; // botão olhado: x0, y0, x1, y1
 varying vec2 vUv;
 varying vec3 vDir;
 void main() {
@@ -87,6 +88,15 @@ void main() {
     vec3 col = mix(sky(normalize(vDir), 0.0), vec3(0.62,0.66,0.75), uGlass);
     vec4 t = texture2D(uTex, vUv);
     col = col * (1.0 - t.a) + t.rgb;
+    if (uHover.z > uHover.x) {
+        vec2 half_ = (uHover.zw - uHover.xy) * uSize * 0.5;
+        vec2 q = vUv * uSize - (uHover.xy + uHover.zw) * uSize * 0.5;
+        float rad = min(half_.x, half_.y) * 0.4;
+        float e = length(max(abs(q) - (half_ - rad), 0.0)) - rad;
+        float inside = 1.0 - smoothstep(-1.0, 1.0, e);
+        col = mix(col, vec3(1.0), inside * 0.16);
+        col = mix(col, vec3(1.0), inside * smoothstep(-7.0, -4.0, e) * 0.85);
+    }
 """) + """
     col += 0.22 * smoothstep(-4.0, -1.0, d) * (1.0 - vUv.y*0.6);
     gl_FragColor = vec4(col * alpha, alpha);

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -57,6 +58,13 @@ class VrRenderer(
     private var editing = false
     private var maxTexture = 2048
     private var clock = ""
+    private var fpsText = ""
+    private var frameCount = 0
+    private var secondAt = 0L
+    private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+    private val metrics = DisplayMetrics()
+    private var cinema = false
+    private var webActive = false
     private var suppressGaze = true
 
     private var theater = false
@@ -67,6 +75,7 @@ class VrRenderer(
     private var url = ""
     private var draft = ""
 
+    private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var hit: Hit? = null
     private var targetKey: String? = null
     private var gazeStart = 0L
@@ -107,7 +116,7 @@ class VrRenderer(
         web.onUrlChanged = { u -> view.queueEvent { url = u; toolbar.dirty = true } }
         web.onTextField = {
             view.queueEvent {
-                if (screen == Screen.BROWSER && !typing && !theater) { typing = true; editingAddress = false; refresh() }
+                if (screen == Screen.BROWSER && !typing) { typing = true; editingAddress = false; refresh() }
             }
         }
         Ui.layoutKeys(keyboard, symbols, shift)
@@ -121,7 +130,7 @@ class VrRenderer(
         cursorProgram = Program(Shaders.CURSOR_VS, Shaders.CURSOR_FS)
         lensProgram = Program(Shaders.LENS_VS, Shaders.LENS_FS)
 
-        for (p in panels) { p.texture = 0; p.dirty = true }
+        for (p in panels) { p.texture = 0; p.uploaded = 0; p.dirty = true }
         fbo.fill(0)
         val limit = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, limit, 0)
@@ -137,6 +146,8 @@ class VrRenderer(
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
         width = w
         height = h
+        @Suppress("DEPRECATION")
+        activity.windowManager.defaultDisplay.getRealMetrics(metrics)
         buildTargets()
     }
 
@@ -183,14 +194,29 @@ class VrRenderer(
         }
         if (rebuildTargets) { rebuildTargets = false; buildTargets() }
         tracker.predictionSeconds = cfg["predict"] / 1000f
-        val now = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        if (now != clock) { clock = now; if (screen == Screen.MENU) rebuild() }
+        everySecond()
         updateHead()
         updateGaze()
         for (p in panels) if (!p.isWeb && p.visible && p.dirty) upload(p)
 
         for (eye in 0..1) drawEye(eye)
         drawLenses()
+    }
+
+    /** Relógio e FPS: atualiza só o menu, uma vez por segundo. */
+    private fun everySecond() {
+        frameCount++
+        val now = SystemClock.uptimeMillis()
+        if (now - secondAt < 1000) return
+        val fps = if (cfg.on("fps")) "${frameCount * 1000 / (now - secondAt)} FPS" else ""
+        val time = timeFormat.format(Date())
+        secondAt = now
+        frameCount = 0
+        if (time != clock || fps != fpsText) {
+            clock = time
+            fpsText = fps
+            menu.dirty = true
+        }
     }
 
     private fun updateHead() {
@@ -210,7 +236,6 @@ class VrRenderer(
 
     private fun upload(p: Panel) {
         if (p.texture == 0) p.texture = newTexture(GLES20.GL_TEXTURE_2D)
-        val hover = hit?.takeIf { it.panel === p }?.button?.id
         val active = mutableSetOf("tab:$tab")
         if (cfg.on("gaze")) active.add("gaze")
         if (p === appsPanel) {
@@ -220,9 +245,13 @@ class VrRenderer(
         if (typing) active.add("keyboard")
         if (shift) active.add("shift")
         if (editingAddress) active.add("address")
-        p.paint(hover, if (editingAddress) "$draft|" else url, active, accent())
+        p.paint(if (editingAddress) "$draft|" else url, active, accent())
+        val bitmap = p.bitmap!!
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, p.bitmap!!, 0)
+        // Mesmo tamanho: reaproveita a memória da textura.
+        if (p.uploaded == bitmap.width) GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        else GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        p.uploaded = bitmap.width
     }
 
     /** Recria os painéis que dependem das configurações e reaplica tamanhos. */
@@ -232,13 +261,16 @@ class VrRenderer(
             GLES20.glDeleteTextures(3, old, 0)
         }
         val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
-        menu = Ui.menu(clock, date, accent())
+        menu = Ui.menu({ clock }, { fpsText }, date, accent())
         settingsPanel = Ui.settings(cfg, tab, page)
-        appsPanel = Ui.apps(apps, favorites, filter, appPage, editing)
+        val listed = if (apps.isEmpty()) apps else Apps.cinema(apps) + apps
+        appsPanel = Ui.apps(listed, favorites, filter, appPage, editing)
         panels = fixed + menu + settingsPanel + appsPanel
         Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
-        for (p in panels) p.layout(size, cfg["distance"], cfg["height"] * 0.12f)
+        theaterScreen.flat = cfg.int("shape") == 0
+        for (p in panels) p.layout(if (p === theaterScreen) cfg["cinemaSize"] / 90f else size,
+            cfg["distance"], cfg["height"] * 0.12f)
         hit = null
         refresh()
     }
@@ -248,6 +280,7 @@ class VrRenderer(
         typing = false
         editingAddress = false
         theater = false
+        cinema = false
         suppressGaze = true
         rebuild()
     }
@@ -273,10 +306,6 @@ class VrRenderer(
             h.panel.isWeb -> "web"
             else -> null
         }
-        if (old?.button?.id != h?.button?.id) {
-            old?.panel?.dirty = true
-            h?.panel?.dirty = true
-        }
         // Na página, o temporizador reinicia se o olhar se mover (> ~1,5°).
         val moved = key == "web" &&
             anchor[0] * forward[0] + anchor[1] * forward[1] + anchor[2] * forward[2] < 0.99966f
@@ -301,6 +330,7 @@ class VrRenderer(
     fun click() {
         val h = hit ?: return
         val b = h.button
+        if (cfg.on("sound") && (b != null || h.panel.isWeb)) audio.playSoundEffect(AudioManager.FX_KEY_CLICK, 1f)
         if (b != null) action(b.id) else if (h.panel.isWeb) web.click(h.u, h.v)
     }
 
@@ -308,6 +338,7 @@ class VrRenderer(
         when {
             typing -> action("close")
             theater -> action("theater")
+            screen == Screen.BROWSER && cinema -> show(Screen.APPS)
             screen == Screen.SETTINGS || screen == Screen.APPS -> show(Screen.MENU)
             screen == Screen.BROWSER -> web.back()
         }
@@ -360,7 +391,10 @@ class VrRenderer(
                 typing = false
                 editingAddress = false
             }
-            id == "theater" && screen == Screen.BROWSER -> { theater = !theater; typing = false; editingAddress = false }
+            id == "theater" && screen == Screen.BROWSER -> {
+                if (cinema) { show(Screen.APPS); return }
+                theater = !theater; typing = false; editingAddress = false
+            }
             id == "recenter" -> recenter()
             id == "gaze" -> cfg.change("gaze", 1)
         }
@@ -375,20 +409,30 @@ class VrRenderer(
     }
 
     private fun openApp(id: String) {
-        if (editing) {
+        if (editing && !id.startsWith("web:")) {
             favorites = if (id in favorites) favorites - id else favorites + id
             store.edit().putStringSet("fav", favorites).apply()
             appsPanel.dirty = true
-        } else {
-            suppressGaze = true
-            activity.runOnUiThread { Apps.launch(activity, id) }
+            return
         }
+        suppressGaze = true
+        val site = Apps.webFor(id)
+        if (site == null) {
+            activity.runOnUiThread { Apps.launch(activity, id) } // sem versão web: abre fora do VR
+            return
+        }
+        // Abre na tela de cinema, dentro do VR.
+        screen = Screen.BROWSER
+        theater = true
+        cinema = true
+        web.load(site)
+        rebuild()
     }
 
     private fun adjust(key: String, direction: Int) {
         cfg.change(key, direction)
         if (key == "res") rebuildTargets = true
-        if (key == "screen" || key == "refresh") applyScreen()
+        if (key == "screen" || key == "refresh" || key == "sustain") applyScreen()
         if (key == "fov") updateProjection()
         if (key in listOf("search", "zoom", "desktop", "js")) web.applySettings()
         rebuild()
@@ -412,10 +456,14 @@ class VrRenderer(
         toolbar.visible = browsing && !theater
         browser.visible = browsing && !theater
         theaterScreen.visible = browsing && theater
-        theaterBar.visible = browsing && theater
+        theaterBar.visible = browsing && theater && !typing
         dock.visible = browsing && !theater && !typing
         keyboard.visible = browsing && typing
         for (p in panels) p.dirty = true
+        if (browsing != webActive) {
+            webActive = browsing
+            web.setActive(browsing)
+        }
     }
 
     // ---------- Desenho ----------
@@ -458,7 +506,7 @@ class VrRenderer(
     }
 
     private fun setScene(program: Program) {
-        val t = THEMES[cfg.int("scene")]
+        val t = THEMES[if (theater && cfg.on("cinemaDark")) 4 else cfg.int("scene")]
         GLES20.glUniform3f(program.uniform("uTop"), t[0], t[1], t[2])
         GLES20.glUniform3f(program.uniform("uBase"), t[3], t[4], t[5])
         GLES20.glUniform3f(program.uniform("uGlow"), t[6], t[7], t[8])
@@ -481,6 +529,12 @@ class VrRenderer(
         GLES20.glUniform1i(program.uniform("uTex"), 0)
         GLES20.glUniformMatrix4fv(program.uniform("uMvp"), 1, false, mvp, 0)
         GLES20.glUniform2f(program.uniform("uSize"), p.pw.toFloat(), p.ph.toFloat())
+        val b = hit?.takeIf { it.panel === p }?.button
+        if (!p.isWeb) {
+            if (b == null) GLES20.glUniform4f(program.uniform("uHover"), 0f, 0f, 0f, 0f)
+            else GLES20.glUniform4f(program.uniform("uHover"), b.rect.left / p.pw, b.rect.top / p.ph,
+                b.rect.right / p.pw, b.rect.bottom / p.ph)
+        }
         GLES20.glUniform1f(program.uniform("uRadius"), if (p.isWeb) 36f else min(p.ph * 0.45f, 56f))
         program.attribute("aPos", p.mesh, 3, 5, 0)
         program.attribute("aUv", p.mesh, 2, 5, 3)
@@ -489,8 +543,7 @@ class VrRenderer(
 
     @Suppress("DEPRECATION")
     private fun drawLenses() {
-        val dm = DisplayMetrics()
-        activity.windowManager.defaultDisplay.getRealMetrics(dm)
+        val dm = metrics
         val halfW = width / dm.xdpi * 25.4f / 2
         val h = height / dm.ydpi * 25.4f
 

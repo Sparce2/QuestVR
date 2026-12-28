@@ -15,7 +15,11 @@ class Category(val title: String, val options: List<Option>)
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("cfg", Context.MODE_PRIVATE)
 
-    operator fun get(key: String): Float = prefs.getFloat(key, byKey.getValue(key).def)
+    /** Lido várias vezes por quadro: guardar na memória evita trabalho repetido. */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Float>()
+
+    operator fun get(key: String): Float =
+        cache[key] ?: prefs.getFloat(key, byKey.getValue(key).def).also { cache[key] = it }
     fun int(key: String) = get(key).roundToInt()
     fun on(key: String) = get(key) > 0.5f
 
@@ -36,14 +40,18 @@ class Settings(context: Context) {
                 ?.let { edit.putFloat(it.key, old) }
         }
         edit.putFloat(key, value).apply()
+        cache.clear()
     }
 
     /** Valores que o jogo (assets/game/js/vr.js) usa. */
     fun gameConfig(): String = (listOf("lens", "dist", "offsetY", "fov", "ipd", "look", "sens", "invertY",
-        "quality", "shadows", "hud", "aimToggle", "confirm", "swapSticks", "deadzone") +
+        "quality", "shadows", "hud", "aimToggle", "confirm", "swapSticks", "deadzone", "fps", "shadowRate") +
         CATEGORIES.last().options.map { it.key }).joinToString(",", "{", "}") { "$it:${get(it)}" }
 
-    fun reset() = prefs.edit().clear().apply()
+    fun reset() {
+        prefs.edit().clear().apply()
+        cache.clear()
+    }
 
     fun text(o: Option): String =
         if (o.choices.isNotEmpty()) o.choices[int(o.key).coerceIn(0, o.choices.size - 1)]
@@ -101,6 +109,18 @@ class Settings(context: Context) {
                 Option("dwellWeb", "Tempo na página", 2f, 1f, 4f, 0.25f, " s", 2),
                 Option("cursor", "Tamanho do cursor", 100f, 50f, 200f, 10f, "%"),
                 Option("predict", "Predição de movimento", 25f, 0f, 60f, 5f, " ms")
+            )),
+            Category("Cinema", listOf(
+                Option("cinemaSize", "Tamanho da tela", 70f, 50f, 90f, 5f, "°"),
+                list("shape", "Formato da tela", 0, "Plana", "Curva"),
+                toggle("cinemaDark", "Apagar as luzes", true),
+                toggle("sound", "Som ao clicar", true)
+            )),
+            Category("Desempenho", listOf(
+                toggle("fps", "Mostrar FPS", false),
+                list("webFps", "Fluidez do navegador", 0, "30 fps", "60 fps"),
+                list("shadowRate", "Sombras do jogo", 1, "Todo quadro", "Econômico"),
+                toggle("sustain", "Desempenho constante", false)
             )),
             Category("Navegador", listOf(
                 list("search", "Buscador", 0, "Google", "DuckDuckGo", "Bing", "Brave"),

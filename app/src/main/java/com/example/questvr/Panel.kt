@@ -34,6 +34,10 @@ class Panel(
     var visible = true
     var dirty = true
     var texture = 0
+    /** Largura da imagem já alocada na textura. */
+    var uploaded = 0
+    var flat = false
+    private var flatWidth = 1f
     val buttons = mutableListOf<Button>()
     /** Títulos e textos desenhados atrás dos botões. */
     var decor: ((Canvas, Paint) -> Unit)? = null
@@ -58,12 +62,14 @@ class Panel(
         halfAngle = Math.toRadians(widthDeg * size / 2.0).toFloat()
         height = radius * halfAngle * 2 * ph / pw
         centerY = (baseY * size + lift) * distance / 3f
+        flatWidth = 2 * radius * kotlin.math.tan(halfAngle)
+        if (flat) height = flatWidth * ph / pw
         mesh.position(0)
         for (i in 0..SEGMENTS) {
             val u = i / SEGMENTS.toFloat()
             val a = -halfAngle + u * halfAngle * 2
-            val x = radius * sin(a)
-            val z = -radius * cos(a)
+            val x = if (flat) (u - 0.5f) * flatWidth else radius * sin(a)
+            val z = if (flat) -radius else -radius * cos(a)
             mesh.put(x); mesh.put(centerY + height / 2); mesh.put(z); mesh.put(u); mesh.put(0f)
             mesh.put(x); mesh.put(centerY - height / 2); mesh.put(z); mesh.put(u); mesh.put(1f)
         }
@@ -75,15 +81,17 @@ class Panel(
         if (!visible) return null
         val flat = sqrt(dx * dx + dz * dz)
         if (flat < 1e-4f) return null
-        val t = radius / flat
-        val u = (atan2(dx, -dz) + halfAngle) / (halfAngle * 2)
+        if (this.flat && dz >= 0f) return null
+        val t = if (this.flat) radius / -dz else radius / flat
+        val u = if (this.flat) dx * t / flatWidth + 0.5f
+            else (atan2(dx, -dz) + halfAngle) / (halfAngle * 2)
         val v = (centerY + height / 2 - dy * t) / height
         if (u < 0f || u > 1f || v < 0f || v > 1f) return null
         val button = buttons.firstOrNull { it.rect.contains(u * pw, v * ph) }
         return Hit(this, u, v, t, button)
     }
 
-    fun paint(hover: String?, address: String, active: Set<String>, accent: Int) {
+    fun paint(address: String, active: Set<String>, accent: Int) {
         if (isWeb) return
         val w = (pw * sharpness).toInt()
         if (bitmap?.width != w) {
@@ -98,11 +106,10 @@ class Panel(
         decor?.invoke(c, p)
         for (b in buttons) {
             p.reset(); p.isAntiAlias = true
-            if (b.sub.isNotEmpty()) { drawCard(c, p, b, b.id == hover); continue }
-            if (b.image != null) { drawApp(c, p, b, b.id == hover, b.id in active, accent); continue }
+            if (b.sub.isNotEmpty()) { drawCard(c, p, b, false); continue }
+            if (b.image != null) { drawApp(c, p, b, false, b.id in active, accent); continue }
             val isAddress = b.id == "address"
             p.color = when {
-                b.id == hover -> Color.argb(120, 255, 255, 255)
                 b.id in active -> accent
                 isAddress -> Color.argb(120, 0, 0, 0)
                 else -> Color.argb(38, 255, 255, 255)

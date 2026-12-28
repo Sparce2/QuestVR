@@ -30,6 +30,9 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
     private val base = FloatArray(9)
     private val predicted = FloatArray(9)
     private val remapped = FloatArray(9)
+    private val vector = FloatArray(4)
+    private val matrix = FloatArray(16)
+    private val delta = FloatArray(9)
 
     fun start() {
         // 5000 us = 200 Hz, o máximo sem permissão extra.
@@ -59,7 +62,8 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
         Matrix.setIdentityM(out, 0)
         if (!hasData) return
         // quat = (w, x, y, z) -> vetor (x, y, z, w)
-        SensorManager.getRotationMatrixFromVector(base, floatArrayOf(quat[1], quat[2], quat[3], quat[0]))
+        vector[0] = quat[1]; vector[1] = quat[2]; vector[2] = quat[3]; vector[3] = quat[0]
+        SensorManager.getRotationMatrixFromVector(base, vector)
 
         // Predição: ~25 ms à frente, mais a idade da última amostra.
         val age = (SystemClock.elapsedRealtimeNanos() - sampleTime) / 1e9f
@@ -72,7 +76,8 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
         SensorManager.remapCoordinateSystem(predicted, ax, ay, remapped)
 
         // A matriz device->mundo (por linhas) lida por colunas já é a inversa.
-        val m = FloatArray(16)
+        val m = matrix
+        m.fill(0f)
         for (r in 0..2) for (c in 0..2) m[r * 4 + c] = remapped[r * 3 + c]
         m[15] = 1f
         // Converte o mundo do OpenGL (Y para cima) para o do sensor (Z para cima).
@@ -89,11 +94,10 @@ class HeadTracker(private val activity: Activity) : SensorEventListener {
         val c = cos(speed * dt)
         val s = sin(speed * dt)
         val t = 1 - c
-        val d = floatArrayOf(
-            t * x * x + c, t * x * y - s * z, t * x * z + s * y,
-            t * x * y + s * z, t * y * y + c, t * y * z - s * x,
-            t * x * z - s * y, t * y * z + s * x, t * z * z + c
-        )
+        val d = delta
+        d[0] = t * x * x + c; d[1] = t * x * y - s * z; d[2] = t * x * z + s * y
+        d[3] = t * x * y + s * z; d[4] = t * y * y + c; d[5] = t * y * z - s * x
+        d[6] = t * x * z - s * y; d[7] = t * y * z + s * x; d[8] = t * z * z + c
         for (r in 0..2) for (k in 0..2) {
             predicted[r * 3 + k] =
                 base[r * 3] * d[k] + base[r * 3 + 1] * d[3 + k] + base[r * 3 + 2] * d[6 + k]

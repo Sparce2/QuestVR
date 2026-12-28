@@ -50,13 +50,16 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
 
     private var surface: Surface? = null
     private var running = false
+    private var resumed = false
+    private var active = false
     private val webView: WebView
 
     private val tick = object : Choreographer.FrameCallback {
         private var last = 0L
         override fun doFrame(now: Long) {
             if (!running) return
-            if (now - last > 30_000_000L) { last = now; invalidate() } // ~30 fps
+            val interval = if (cfg.int("webFps") == 1) 14_000_000L else 30_000_000L
+            if (now - last > interval) { last = now; invalidate() }
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -97,6 +100,7 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
         }
         defaultAgent = webView.settings.userAgentString
         addView(webView, LayoutParams(viewWidth, viewHeight))
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true) // manter login
         configure()
         webView.loadUrl(home())
     }
@@ -146,15 +150,34 @@ class WebPanelHost(activity: Activity, private val cfg: Settings) : FrameLayout(
     }
 
     fun resume() {
-        webView.onResume()
-        running = true
-        Choreographer.getInstance().postFrameCallback(tick)
+        resumed = true
+        update()
     }
 
     fun pause() {
-        running = false
-        Choreographer.getInstance().removeFrameCallback(tick)
-        webView.onPause()
+        resumed = false
+        update()
+    }
+
+    /** O renderizador liga isto só enquanto o navegador ou o cinema aparecem. */
+    fun setActive(on: Boolean) = post {
+        if (!on) webView.evaluateJavascript(
+            "document.querySelectorAll('video,audio').forEach(function(m){m.pause()})", null)
+        active = on
+        update()
+    }
+
+    private fun update() {
+        val want = resumed && active
+        if (want == running) return
+        running = want
+        if (want) {
+            webView.onResume()
+            Choreographer.getInstance().postFrameCallback(tick)
+        } else {
+            Choreographer.getInstance().removeFrameCallback(tick)
+            webView.onPause()
+        }
     }
 
     fun destroy() {
