@@ -56,11 +56,12 @@ object Ui {
             c.drawText(fps(), 230f, 144f, p)
         }
         fun card(id: String, x: Float, label: String, sub: String, icon: String, color: Int) =
-            panel.buttons.add(Button(id, RectF(x, 180f, x + 268, 640f), label, icon, sub, color))
-        card("browser", 40f, "Navegador", "Pesquise e navegue\nem 360°", "globe", Color.rgb(20, 120, 230))
-        card("game", 323f, "Jogo", "Cidade em Conflito\ncom controle PS4", "game", Color.rgb(235, 110, 35))
-        card("apps", 606f, "Meus apps", "Apps e jogos\ndo celular", "menu", Color.rgb(30, 160, 100))
-        card("settings", 889f, "Ajustes", "Tela, controle\ne muito mais", "settings", Color.rgb(125, 75, 220))
+            panel.buttons.add(Button(id, RectF(x, 180f, x + 220, 640f), label, icon, sub, color))
+        card("browser", 30f, "Navegador", "Pesquise e\nnavegue em 360°", "globe", Color.rgb(20, 120, 230))
+        card("game", 260f, "Jogo", "Cidade em\nConflito · PS4", "game", Color.rgb(235, 110, 35))
+        card("apps", 490f, "Meus apps", "Apps e jogos\ndo celular", "menu", Color.rgb(30, 160, 100))
+        card("pc", 720f, "PC", "Jogue os jogos\ndo seu PC no VR", "pc", Color.rgb(0, 170, 200))
+        card("settings", 950f, "Ajustes", "Tela, controle\ne muito mais", "settings", Color.rgb(125, 75, 220))
         panel.buttons.add(Button("recenter", RectF(250f, 680f, 580f, 765f), "Recentralizar"))
         panel.buttons.add(Button("exit", RectF(620f, 680f, 950f, 765f), "Sair do app"))
     }
@@ -106,6 +107,64 @@ object Ui {
         if (pages.size > 1) footer("page", 590f, 290f, "Página ${page % pages.size + 1}/${pages.size} ›")
         else if (category.title == "Navegador") footer("clear", 590f, 290f, "Limpar cookies")
         footer("reset", 900f, 280f, "Restaurar padrões")
+    }
+
+    /** Tela do PC: o vídeo do computador, grande e curvo como o cinema. */
+    fun pcScreen() = Panel(1280, 720, 90f, 0f)
+
+    fun pcBar() = Panel(760, 110, 40f, -1.75f, baseRadius = 2.9f).apply {
+        buttons.add(Button("menu", RectF(20f, 13f, 240f, 97f), "← Menu"))
+        buttons.add(Button("recenter", RectF(260f, 13f, 500f, 97f), "Centralizar"))
+        buttons.add(Button("pcDisconnect", RectF(520f, 13f, 740f, 97f), "Desconectar"))
+    }
+
+    /** Aba PC: status da conexão e como conectar no Quest VR PC. */
+    fun pc(status: String, connected: Boolean, ip: String, accent: Int) =
+        Panel(1200, 850, 74f, 0f).also { panel ->
+            panel.decor = { c, p ->
+                p.color = Color.WHITE
+                p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                p.textSize = 64f
+                c.drawText("Jogar no PC", 60f, 100f, p)
+                p.color = accent
+                c.drawRoundRect(64f, 122f, 200f, 132f, 5f, 5f, p)
+                p.typeface = Typeface.DEFAULT
+                p.textSize = 34f
+                p.color = if (connected) Color.rgb(90, 230, 150) else Color.argb(230, 255, 255, 255)
+                wrap(status, 52).take(3).forEachIndexed { i, line ->
+                    c.drawText(line, 60f, 205f + i * 46f, p)
+                }
+                p.color = Color.argb(205, 255, 255, 255)
+                p.textSize = 31f
+                val steps = listOf(
+                    "1. No PC, abra o QuestVrPc.exe e clique em Ligar servidor.",
+                    "2. Deixe o PC e o celular na mesma rede (Wi-Fi 5 GHz ou cabo USB).",
+                    "3. Toque em Conectar aqui embaixo e abra o jogo no PC.",
+                    "Você olha ao redor com a cabeça; ande pelo controle ou teclado."
+                )
+                steps.forEachIndexed { i, line -> c.drawText(line, 60f, 400f + i * 50f, p) }
+                if (ip.isNotEmpty()) {
+                    p.color = Color.argb(190, 255, 255, 255)
+                    p.textSize = 30f
+                    c.drawText("IP do PC: $ip", 60f, 640f, p)
+                }
+            }
+            panel.buttons.add(Button("pcConnect", RectF(60f, 680f, 500f, 785f),
+                if (connected) "Reconectar" else "▶ Conectar ao PC"))
+            panel.buttons.add(Button("pcIp", RectF(530f, 680f, 860f, 785f), "Digitar IP"))
+            panel.buttons.add(Button("menu", RectF(890f, 680f, 1140f, 785f), "← Menu"))
+        }
+
+    private fun wrap(text: String, maxChars: Int): List<String> {
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (word in text.split(" ")) {
+            if (line.isNotEmpty() && line.length + word.length + 1 > maxChars) {
+                lines.add(line); line = word
+            } else line = if (line.isEmpty()) word else "$line $word"
+        }
+        if (line.isNotEmpty()) lines.add(line)
+        return lines
     }
 
     fun keyboard() = Panel(1100, 450, 60f, -1.75f, baseRadius = 2.8f)
