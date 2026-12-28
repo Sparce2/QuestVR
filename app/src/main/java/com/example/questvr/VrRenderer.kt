@@ -3,6 +3,7 @@ package com.example.questvr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.opengl.GLES11Ext
@@ -16,6 +17,7 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.atan2
 import kotlin.concurrent.thread
+import kotlin.math.asin
 import kotlin.math.min
 import kotlin.math.tan
 import java.util.Locale
@@ -31,7 +33,7 @@ class VrRenderer(
     private val cfg: Settings
 ) : GLSurfaceView.Renderer {
 
-    private enum class Screen { MENU, BROWSER, SETTINGS, APPS }
+    private enum class Screen { MENU, BROWSER, SETTINGS, APPS, PC }
 
     private val screenToLensMm = 42f
     private var eyeTan = 1.19f
@@ -42,7 +44,9 @@ class VrRenderer(
     private val theaterBar = Ui.theaterBar()
     private val dock = Ui.dock()
     private val keyboard = Ui.keyboard()
-    private val fixed = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard)
+    private val pcScreenPanel = Ui.pcScreen()
+    private val pcBar = Ui.pcBar()
+    private val fixed = listOf(toolbar, browser, theaterScreen, theaterBar, dock, keyboard, pcScreenPanel, pcBar)
     private lateinit var menu: Panel
     private lateinit var settingsPanel: Panel
     private var panels = fixed
@@ -50,6 +54,40 @@ class VrRenderer(
     private var tab = 0
     private var page = 0
     private lateinit var appsPanel: Panel
+    private lateinit var pcPanel: Panel
+
+    // ---- PC (Quest VR PC) ----
+    private var pcStatus = "Ainda não conectado. Ligue o servidor no PC e toque em Conectar."
+    @Volatile private var pcConnected = false
+    private var pcIp = ""
+    private var editingPcIp = false
+    @Volatile private var pendingPcBitmap: Bitmap? = null
+    private var pcBitmap: Bitmap? = null
+    private var pcTexWidth = 0
+    private var pcTexHeight = 0
+    private val pcQuat = FloatArray(4)
+    private val pcClient = PcClient(activity,
+        onFrame = { bitmap ->
+            // Só o quadro mais novo interessa; o atrasado é descartado.
+            synchronized(this) {
+                pendingPcBitmap?.recycle()
+                pendingPcBitmap = bitmap
+            }
+            if (!pcConnected) view.queueEvent {
+                if (!pcConnected) {
+                    pcConnected = true
+                    pcStatus = "Conectado ao PC. Bom jogo!"
+                    rebuild()
+                }
+            }
+        },
+        onStatus = { message, connected ->
+            view.queueEvent {
+                pcStatus = message
+                pcConnected = connected
+                if (screen == Screen.PC) rebuild() else refresh()
+            }
+        })
     private var apps = emptyList<AppEntry>()
     private val store = activity.getSharedPreferences("apps", Context.MODE_PRIVATE)
     private var favorites = store.getStringSet("fav", emptySet())!!.toSet()
@@ -198,6 +236,7 @@ class VrRenderer(
         tracker.predictionSeconds = cfg["predict"] / 1000f
         everySecond()
         updateHead()
+        updatePc()
         updateGaze()
         for (p in panels) if (!p.isWeb && p.visible && p.dirty) upload(p)
 
@@ -234,10 +273,58 @@ class VrRenderer(
         forward[2] = -viewM[10]
     }
 
+    /** Vídeo do PC: troca o quadro pendente e envia a pose da cabeça. */
+    private fun updatePc() {
+        val next = synchronized(this) {
+            val b = pendingPcBitmap
+            pendingPcBitmap = null
+            b
+        }
+        if (next != null) {
+            pcBitmap?.recycle()
+            pcBitmap = next
+            pcScreenPanel.dirty = true
+        }
+        if (!pcConnected || screen != Screen.PC) return
+        tracker.quaternion(pcQuat)
+        val yawDeg = Math.toDegrees(atan2(forward[0].toDouble(), -forward[2].toDouble())).toFloat()
+        val pitchDeg = Math.toDegrees(asin(forward[1].coerceIn(-1f, 1f).toDouble())).toFloat()
+        val rollDeg = Math.toDegrees(atan2(viewM[4].toDouble(), viewM[5].toDouble())).toFloat()
+        pcClient.sendHeadPose(pcQuat[0], pcQuat[1], pcQuat[2], pcQuat[3], yawDeg, pitchDeg, rollDeg)
+    }
+
+    private fun connectPc(host: String?) {
+        pcConnected = false
+        pcStatus = if (host.isNullOrBlank()) "Procurando o PC na rede…" else "Conectando em $host…"
+        rebuild()
+        pcClient.connect(host)
+    }
+
+    private fun disconnectPc() {
+        pcClient.disconnect()
+        pcConnected = false
+        pcStatus = "Desconectado do PC."
+    }
+
+    /** Ao fechar o app: encerra a conexão com o PC. */
+    fun shutdownPc() = pcClient.disconnect(notify = false)
+
     private fun accent() = ACCENTS[cfg.int("accent")]
 
     private fun upload(p: Panel) {
         if (p.texture == 0) p.texture = newTexture(GLES20.GL_TEXTURE_2D)
+        if (p === pcScreenPanel) {
+            // O vídeo do PC vai direto para a textura, sem passar pelo paint.
+            val bitmap = pcBitmap ?: return
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
+            if (pcTexWidth == bitmap.width && pcTexHeight == bitmap.height)
+                GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+            else GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            pcTexWidth = bitmap.width
+            pcTexHeight = bitmap.height
+            p.dirty = false
+            return
+        }
         val active = mutableSetOf("tab:$tab")
         if (cfg.on("gaze")) active.add("gaze")
         if (p === appsPanel) {
@@ -259,19 +346,20 @@ class VrRenderer(
     /** Recria os painéis que dependem das configurações e reaplica tamanhos. */
     private fun rebuild() {
         if (::menu.isInitialized) {
-            val old = intArrayOf(menu.texture, settingsPanel.texture, appsPanel.texture)
-            GLES20.glDeleteTextures(3, old, 0)
+            val old = intArrayOf(menu.texture, settingsPanel.texture, appsPanel.texture, pcPanel.texture)
+            GLES20.glDeleteTextures(old.size, old, 0)
         }
         val date = SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(Date())
         menu = Ui.menu({ clock }, { fpsText }, date, accent())
         settingsPanel = Ui.settings(cfg, tab, page)
         val listed = if (apps.isEmpty()) apps else Apps.cinema(apps) + apps
         appsPanel = Ui.apps(listed, favorites, filter, appPage, editing, notice)
-        panels = fixed + menu + settingsPanel + appsPanel
+        pcPanel = Ui.pc(pcStatus, pcConnected, if (editingPcIp) draft else pcIp, accent())
+        panels = fixed + menu + settingsPanel + appsPanel + pcPanel
         Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
         theaterScreen.flat = cfg.int("shape") == 0
-        for (p in panels) p.layout(if (p === theaterScreen) cfg["cinemaSize"] / 90f else size,
+        for (p in panels) p.layout(if (p === theaterScreen || p === pcScreenPanel) cfg["cinemaSize"] / 90f else size,
             cfg["distance"], cfg["height"] * 0.12f)
         hit = null
         refresh()
@@ -283,6 +371,7 @@ class VrRenderer(
         notice = ""
         typing = false
         editingAddress = false
+        editingPcIp = false
         theater = false
         cinema = false
         suppressGaze = true
@@ -343,6 +432,7 @@ class VrRenderer(
             typing -> action("close")
             theater -> action("theater")
             screen == Screen.BROWSER && cinema -> show(Screen.APPS)
+            screen == Screen.PC -> { disconnectPc(); show(Screen.MENU) }
             screen == Screen.SETTINGS || screen == Screen.APPS -> show(Screen.MENU)
             screen == Screen.BROWSER -> web.back()
         }
@@ -350,18 +440,28 @@ class VrRenderer(
 
     fun recenter() {
         yaw = Math.toDegrees(atan2(-head[2].toDouble(), head[10].toDouble())).toFloat()
+        if (pcConnected) pcClient.sendRecenter()
     }
 
     fun action(id: String) {
         when {
             id.startsWith("key:") -> {
                 val s = id.substring(4)
-                if (editingAddress) draft += s else web.type(s)
+                if (editingAddress || editingPcIp) draft += s else web.type(s)
                 if (shift) { shift = false; Ui.layoutKeys(keyboard, symbols, shift) }
+                if (editingPcIp) { rebuild(); return }
             }
             id.startsWith("tab:") -> { tab = id.substring(4).toInt(); page = 0; rebuild(); return }
             id == "page" -> { page++; rebuild(); return }
             id == "apps" -> { show(Screen.APPS); loadApps(); return }
+            id == "pc" -> { show(Screen.PC); return }
+            id == "pcConnect" -> { connectPc(null); return }
+            id == "pcDisconnect" -> { disconnectPc(); rebuild(); return }
+            id == "pcIp" -> {
+                typing = true; editingPcIp = true; editingAddress = false
+                draft = pcIp; symbols = true; Ui.layoutKeys(keyboard, symbols, shift)
+                rebuild(); return
+            }
             id.startsWith("filter:") -> { filter = id.substring(7).toInt(); editing = false; appPage = 0; rebuild(); return }
             id == "edit" -> { editing = !editing; appPage = 0; suppressGaze = true; rebuild(); return }
             id == "prev" -> { appPage--; rebuild(); return }
@@ -369,7 +469,10 @@ class VrRenderer(
             id.startsWith("app:") -> { openApp(id.substring(4)); return }
             id.startsWith("inc:") -> { adjust(id.substring(4), 1); return }
             id.startsWith("dec:") -> { adjust(id.substring(4), -1); return }
-            id == "menu" -> { show(Screen.MENU); return }
+            id == "menu" -> {
+                if (screen == Screen.PC) disconnectPc()
+                show(Screen.MENU); return
+            }
             id == "browser" -> { show(Screen.BROWSER); return }
             id == "settings" -> { show(Screen.SETTINGS); return }
             id == "game" -> activity.runOnUiThread {
@@ -384,14 +487,27 @@ class VrRenderer(
             id == "home" -> web.goHome()
             id == "up" -> web.scroll(-300)
             id == "down" -> web.scroll(300)
-            id == "address" -> { typing = true; editingAddress = true; draft = "" }
-            id == "keyboard" -> { typing = !typing; editingAddress = false }
-            id == "close" -> { typing = false; editingAddress = false }
+            id == "address" -> { typing = true; editingAddress = true; editingPcIp = false; draft = "" }
+            id == "keyboard" -> { typing = !typing; editingAddress = false; editingPcIp = false }
+            id == "close" -> { typing = false; editingAddress = false; editingPcIp = false }
             id == "shift" -> { shift = !shift; Ui.layoutKeys(keyboard, symbols, shift) }
             id == "symbols" -> { symbols = !symbols; Ui.layoutKeys(keyboard, symbols, shift) }
-            id == "backspace" -> if (editingAddress) draft = draft.dropLast(1) else web.backspace()
+            id == "backspace" -> {
+                if (editingAddress || editingPcIp) draft = draft.dropLast(1) else web.backspace()
+                if (editingPcIp) { rebuild(); return }
+            }
             id == "enter" -> {
-                if (editingAddress) web.load(draft) else web.enter()
+                when {
+                    editingPcIp -> {
+                        pcIp = draft.trim()
+                        typing = false
+                        editingPcIp = false
+                        if (pcIp.isNotEmpty()) connectPc(pcIp) else rebuild()
+                        return
+                    }
+                    editingAddress -> web.load(draft)
+                    else -> web.enter()
+                }
                 typing = false
                 editingAddress = false
             }
@@ -468,12 +584,15 @@ class VrRenderer(
         menu.visible = screen == Screen.MENU
         settingsPanel.visible = screen == Screen.SETTINGS
         appsPanel.visible = screen == Screen.APPS
+        pcPanel.visible = screen == Screen.PC && !pcConnected
+        pcScreenPanel.visible = screen == Screen.PC && pcConnected
+        pcBar.visible = screen == Screen.PC && pcConnected && !typing
         toolbar.visible = browsing && !theater
         browser.visible = browsing && !theater
         theaterScreen.visible = browsing && theater
         theaterBar.visible = browsing && theater && !typing
         dock.visible = browsing && !theater && !typing
-        keyboard.visible = browsing && typing
+        keyboard.visible = (browsing || screen == Screen.PC) && typing
         for (p in panels) p.dirty = true
         if (browsing != webActive) {
             webActive = browsing
