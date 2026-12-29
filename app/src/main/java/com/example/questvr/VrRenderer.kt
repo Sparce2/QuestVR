@@ -541,6 +541,13 @@ class VrRenderer(
             id == "apps" -> { show(Screen.APPS); loadApps(); return }
             id == "pc" -> { show(Screen.PC); return }
             id == "pcConnect" -> { connectPc(null); return }
+            id == "steamvr" -> {
+                disconnectPc()
+                activity.runOnUiThread {
+                    activity.startActivity(Intent(activity, SteamVrActivity::class.java))
+                }
+                return
+            }
             id == "pcModeFlat" -> { setPcMode("flat"); return }
             id == "pcMode360" -> { setPcMode("immersive"); return }
             id == "pcLock" -> {

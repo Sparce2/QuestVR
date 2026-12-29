@@ -1,10 +1,33 @@
 name: APK
 on: [push, workflow_dispatch]
+env:
+  # Qualquer ALVR 20.x no PC é compatível com este cliente.
+  ALVR_VERSION: v20.14.1
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: alvr
+        with:
+          path: app/alvr
+          key: alvr-client-v20.14.1-arm64-1
+      - uses: actions/checkout@v4
+        if: steps.alvr.outputs.cache-hit != 'true'
+        with: { repository: alvr-org/ALVR, ref: v20.14.1, path: alvr-src }
+      - name: Compilar o cliente ALVR
+        if: steps.alvr.outputs.cache-hit != 'true'
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk cbindgen --locked
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          (cd alvr-src && cargo xtask build-client-lib --release)
+          mkdir -p app/alvr/arm64-v8a app/alvr/include
+          out=alvr-src/build/alvr_client_core
+          cp "$out/arm64-v8a/libalvr_client_core.so" app/alvr/arm64-v8a/
+          cp "$out/alvr_client_core.h" app/alvr/include/
+          cp alvr-src/LICENSE app/alvr/LICENSE-ALVR
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4

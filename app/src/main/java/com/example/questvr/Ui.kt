@@ -66,7 +66,7 @@ object Ui {
         panel.buttons.add(Button("exit", RectF(620f, 680f, 950f, 765f), "Sair do app"))
     }
 
-    fun settings(cfg: Settings, tab: Int, page: Int) = Panel(1200, 850, 74f, 0f).also { panel ->
+    fun settings(cfg: Settings, tab: Int, page: Int) = Panel(1200, 970, 74f, 0f).also { panel ->
         val category = Settings.CATEGORIES[tab]
         val pages = category.options.chunked(6)
         val options = pages[page % pages.size]
@@ -172,6 +172,8 @@ object Ui {
                 if (connected) "Reconectar" else "▶ Conectar ao PC"))
             panel.buttons.add(Button("pcIp", RectF(530f, 680f, 860f, 785f), "Digitar IP"))
             panel.buttons.add(Button("menu", RectF(890f, 680f, 1140f, 785f), "← Menu"))
+            panel.buttons.add(Button("steamvr", RectF(60f, 820f, 1140f, 925f),
+                "🎮 SteamVR: visão total (precisa do ALVR no PC)"))
         }
 
     private fun wrap(text: String, maxChars: Int): List<String> {
