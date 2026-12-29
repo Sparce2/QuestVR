@@ -51,7 +51,7 @@ Na primeira vez o PC pergunta se o celular pode entrar: clique em **Sim**.
 - O controle ligado no celular joga no PC (mapa das teclas no README do
   Quest-vr-pc). **Share + Options** volta ao menu.
 - **Olhe para baixo** para ver a barra (menu, modo, centralizar, som, sair).
-- No 360°, a tela segue a cabeça; o botão "Tela:" volta ao painel parado.
+- No 360°, a tela fica parada no espaço; o botão "Tela:" faz ela seguir a cabeça.
 - Se a rede piscar, o app reconecta sozinho.
 
 ## Uso

@@ -109,7 +109,7 @@ class VrRenderer(
     @Volatile var pcCapturesGamepad = false
         private set
     /** 360°: a tela acompanha a cabeça, como num óculos de verdade. */
-    private var pcLock = true
+    private var pcLock = false
     private var pcMuted = false
     private var pcHintUntil = 0L
     private var npot = false
@@ -190,7 +190,7 @@ class VrRenderer(
         pcMode = store.getString("pcMode", "immersive") ?: "immersive"
         pcClient.sendMode(pcMode)
         pcIp = store.getString("pcIp", "") ?: ""
-        pcLock = store.getBoolean("pcLock", true)
+        pcLock = store.getBoolean("pcLock360", false)
         pcMuted = store.getBoolean("pcMuted", false)
         pcClient.muted = pcMuted
         rebuild()
@@ -545,7 +545,7 @@ class VrRenderer(
             id == "pcMode360" -> { setPcMode("immersive"); return }
             id == "pcLock" -> {
                 pcLock = !pcLock
-                store.edit().putBoolean("pcLock", pcLock).apply()
+                store.edit().putBoolean("pcLock360", pcLock).apply()
                 rebuild(); return
             }
             id == "pcSound" -> {
