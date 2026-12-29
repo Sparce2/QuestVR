@@ -36,5 +36,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
       - run: gradle assembleDebug
+      - name: Conferir as bibliotecas dentro do APK
+        run: |
+          unzip -l app/build/outputs/apk/debug/*.apk | grep "lib/"
+          for lib in libalvr_client_core.so libquestvr_alvr.so libc++_shared.so; do
+            unzip -l app/build/outputs/apk/debug/*.apk | grep -q "lib/arm64-v8a/$lib" || { echo "falta $lib"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with: { name: QuestVR-debug, path: app/build/outputs/apk/debug/*.apk }

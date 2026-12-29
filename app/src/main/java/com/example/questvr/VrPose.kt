@@ -77,7 +77,5 @@ class VrPose(private val tracker: HeadTracker) {
             out[offset + 1] = vy + w * ty + z * tx - x * tz
             out[offset + 2] = vz + w * tz + x * ty - y * tx
         }
-
-        private operator fun FloatArray.component4() = this[3]
     }
 }

@@ -54,6 +54,26 @@ Na primeira vez o PC pergunta se o celular pode entrar: clique em **Sim**.
 - No 360°, a tela fica parada no espaço; o botão "Tela:" faz ela seguir a cabeça.
 - Se a rede piscar, o app reconecta sozinho.
 
+## SteamVR (visão total)
+
+No PC: Steam, SteamVR e **ALVR 20.x** (testado na compilação com 20.14.1).
+No celular: aba **PC** > **SteamVR**. No painel do ALVR, clique em **Trust**
+no aparelho que aparecer. Os dois precisam estar na mesma rede.
+
+| PS4 | Na SteamVR |
+|---|---|
+| Analógicos / L3 R3 | analógicos dos controles de VR |
+| L2 R2 | gatilhos |
+| L1 R1 | segurar (grip) |
+| ✕ ○ | A, B (mão direita) |
+| □ △ | X, Y (mão esquerda) |
+| Options | menu |
+| Share | centralizar |
+| Share + Options | sair |
+
+Tocar na tela clica (gatilho direito). As "mãos" não têm sensor: ficam à
+frente e apontam para onde você olha. Celular de 64 bits.
+
 ## Uso
 - Olhar fixo: 1,3 s nos botões, 2 s na página (o ícone do olho desliga).
 - Toque curto na tela: clicar. Toque longo: recentralizar.
