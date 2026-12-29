@@ -15,7 +15,8 @@ jobs:
           key: alvr-client-v20.14.1-arm64-1
       - uses: actions/checkout@v4
         if: steps.alvr.outputs.cache-hit != 'true'
-        with: { repository: alvr-org/ALVR, ref: v20.14.1, path: alvr-src }
+        # O submódulo openvr é exigido até para o cliente.
+        with: { repository: alvr-org/ALVR, ref: v20.14.1, path: alvr-src, submodules: true }
       - name: Compilar o cliente ALVR
         if: steps.alvr.outputs.cache-hit != 'true'
         run: |
