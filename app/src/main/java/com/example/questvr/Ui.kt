@@ -112,12 +112,13 @@ object Ui {
     /** Tela do PC: vídeo do computador. Tela plana = monitor; 360 = envolvente. */
     fun pcScreen() = Panel(1920, 1080, 90f, 0f)
 
-    fun pcBar(mode: String, stats: () -> String) = Panel(1100, 110, 52f, -1.75f, baseRadius = 2.9f).apply {
+    fun pcBar(mode: String, locked: Boolean, muted: Boolean, stats: () -> String) =
+        Panel(1100, 200, 52f, -2.6f, baseRadius = 2.9f).apply {
         decor = { c, p ->
             p.color = Color.argb(200, 140, 230, 255)
             p.textSize = 26f
             p.textAlign = Paint.Align.CENTER
-            c.drawText(stats(), 550f, 104f, p)
+            c.drawText(stats(), 550f, 188f, p)
         }
         buttons.add(Button("menu", RectF(16f, 10f, 196f, 78f), "← Menu"))
         buttons.add(Button("pcModeFlat", RectF(212f, 10f, 452f, 78f),
@@ -126,6 +127,10 @@ object Ui {
             if (mode == "immersive") "● 360°" else "360°"))
         buttons.add(Button("recenter", RectF(724f, 10f, 904f, 78f), "Centralizar"))
         buttons.add(Button("pcDisconnect", RectF(920f, 10f, 1084f, 78f), "Sair"))
+        if (mode == "immersive") buttons.add(Button("pcLock", RectF(212f, 90f, 540f, 154f),
+            if (locked) "Tela: segue a cabeça" else "Tela: parada"))
+        buttons.add(Button("pcSound", RectF(556f, 90f, 884f, 154f),
+            if (muted) "Som: desligado" else "Som: ligado"))
     }
 
     /** Aba PC: status da conexão e como conectar no Quest VR PC. */
@@ -150,7 +155,7 @@ object Ui {
                     "1. No PC, abra o QuestVrPc.exe e clique em Ligar servidor.",
                     "2. Deixe o PC e o celular na mesma rede (Wi-Fi 5 GHz ou cabo USB).",
                     "3. Toque em Conectar aqui embaixo e abra o jogo no PC.",
-                    "Você olha ao redor com a cabeça; ande pelo controle ou teclado."
+                    "Controle no celular joga no PC. Olhe para baixo para ver o menu."
                 )
                 steps.forEachIndexed { i, line -> c.drawText(line, 60f, 400f + i * 50f, p) }
                 if (ip.isNotEmpty()) {

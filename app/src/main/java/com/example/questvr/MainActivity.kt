@@ -71,10 +71,13 @@ class MainActivity : Activity() {
         tracker.start()
         glView.onResume()
         web.resume()
+        renderer.pauseAudio(false)
         glView.queueEvent { renderer.onReturn() }
     }
 
     override fun onPause() {
+        renderer.pcGamepad.reset()
+        renderer.pauseAudio(true)
         web.pause()
         glView.onPause()
         tracker.stop()
@@ -121,6 +124,9 @@ class MainActivity : Activity() {
 
     /** Controle Bluetooth / gamepad. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Jogando no PC, o controle vai para o PC (Share + Options volta ao menu).
+        if (renderer.pcCapturesGamepad && renderer.pcGamepad.isGamepad(event.source) &&
+            renderer.pcGamepad.key(event)) return true
         var code = event.keyCode
         if (cfg.int("confirm") == 1) code = when (code) {
             KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_BUTTON_B
@@ -146,6 +152,8 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (renderer.pcCapturesGamepad && renderer.pcGamepad.isGamepad(ev.source) &&
+            renderer.pcGamepad.motion(ev)) return true
         val y = ev.getAxisValue(MotionEvent.AXIS_Y)
         if (Math.abs(y) > 0.5f && ev.eventTime - stickScrollAt > 120) {
             stickScrollAt = ev.eventTime

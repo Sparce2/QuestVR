@@ -45,9 +45,14 @@ Conectar. Dois modos, trocáveis sem desconectar:
 - **360° Imersivo**: tela larga e envolvente e a cabeça gira a câmera
   (ex. Minecraft). Ande pelo controle ou teclado.
 
-A barra da tela do PC mostra vídeo FPS, ping e quadros descartados.
-Quadro atrasado é descartado em todas as filas para não acumular
-atraso; se travar, use cabo USB ou o perfil Desempenho no PC.
+Na primeira vez o PC pergunta se o celular pode entrar: clique em **Sim**.
+
+- O som do PC toca no celular.
+- O controle ligado no celular joga no PC (mapa das teclas no README do
+  Quest-vr-pc). **Share + Options** volta ao menu.
+- **Olhe para baixo** para ver a barra (menu, modo, centralizar, som, sair).
+- No 360°, a tela segue a cabeça; o botão "Tela:" volta ao painel parado.
+- Se a rede piscar, o app reconecta sozinho.
 
 ## Uso
 - Olhar fixo: 1,3 s nos botões, 2 s na página (o ícone do olho desliga).

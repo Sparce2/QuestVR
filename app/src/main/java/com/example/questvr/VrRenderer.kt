@@ -69,24 +69,18 @@ class VrRenderer(
     private var pcTexWidth = 0
     private var pcTexHeight = 0
     private val pcQuat = FloatArray(4)
-    private val pcClient = PcClient(activity,
+    private val pcClient: PcClient = PcClient(activity,
         onFrame = { bitmap ->
-            // Só o quadro mais novo interessa; o atrasado é descartado.
+            // Só o quadro mais novo interessa; o atrasado volta para reuso.
             synchronized(this) {
-                pendingPcBitmap?.recycle()
+                pendingPcBitmap?.let { releasePc(it) }
                 pendingPcBitmap = bitmap
-            }
-            if (!pcConnected) view.queueEvent {
-                if (!pcConnected) {
-                    pcConnected = true
-                    pcStatus = "Conectado ao PC. Bom jogo!"
-                    rebuild()
-                }
             }
         },
         onStatus = { message, connected ->
             view.queueEvent {
                 pcStatus = message
+                if (connected && !pcConnected) pcHintUntil = SystemClock.uptimeMillis() + 6000
                 pcConnected = connected
                 if (screen == Screen.PC) rebuild() else refresh()
             }
@@ -108,6 +102,19 @@ class VrRenderer(
                 }
             }
         })
+    /** Controle do celular enviado ao PC enquanto a tela do jogo está aberta. */
+    val pcGamepad = PcGamepad(
+        send = { json, active -> pcClient.sendGamepad(json, active) },
+        onExit = { view.queueEvent { action("menu") } })
+    @Volatile var pcCapturesGamepad = false
+        private set
+    /** 360°: a tela acompanha a cabeça, como num óculos de verdade. */
+    private var pcLock = true
+    private var pcMuted = false
+    private var pcHintUntil = 0L
+    private var npot = false
+    private val headView = FloatArray(16)
+    private val headMvp = FloatArray(16)
     private var apps = emptyList<AppEntry>()
     private val store = activity.getSharedPreferences("apps", Context.MODE_PRIVATE)
     private var favorites = store.getStringSet("fav", emptySet())!!.toSet()
@@ -182,8 +189,17 @@ class VrRenderer(
         Ui.layoutKeys(keyboard, symbols, shift)
         pcMode = store.getString("pcMode", "immersive") ?: "immersive"
         pcClient.sendMode(pcMode)
+        pcIp = store.getString("pcIp", "") ?: ""
+        pcLock = store.getBoolean("pcLock", true)
+        pcMuted = store.getBoolean("pcMuted", false)
+        pcClient.muted = pcMuted
         rebuild()
     }
+
+    private fun releasePc(bitmap: Bitmap) = pcClient.release(bitmap)
+
+    /** App em segundo plano: sem som do PC. */
+    fun pauseAudio(paused: Boolean) { pcClient.muted = paused || pcMuted }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         skyProgram = Program(Shaders.SKY_VS, Shaders.SKY_FS)
@@ -194,6 +210,9 @@ class VrRenderer(
 
         for (p in panels) { p.texture = 0; p.uploaded = 0; p.dirty = true }
         fbo.fill(0)
+        pcTexWidth = 0
+        pcTexHeight = 0
+        npot = GLES20.glGetString(GLES20.GL_EXTENSIONS)?.contains("GL_OES_texture_npot") == true
         val limit = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, limit, 0)
         maxTexture = limit[0]
@@ -303,9 +322,16 @@ class VrRenderer(
             b
         }
         if (next != null) {
-            pcBitmap?.recycle()
+            pcBitmap?.let { releasePc(it) }
             pcBitmap = next
             pcScreenPanel.dirty = true
+        }
+        if (pcConnected && screen == Screen.PC) {
+            // Os botões só aparecem olhando para baixo (e nos primeiros segundos),
+            // para o olhar não apertar nada no meio do jogo.
+            val limit = if (pcBar.visible) -0.36f else -0.45f
+            val show = !typing && (forward[1] < limit || SystemClock.uptimeMillis() < pcHintUntil)
+            if (show != pcBar.visible) { pcBar.visible = show; pcBar.dirty = true }
         }
         // Tela plana: a cabeca nao gira a camera do jogo.
         if (!pcConnected || screen != Screen.PC || pcMode != "immersive") return
@@ -315,6 +341,8 @@ class VrRenderer(
         val rollDeg = Math.toDegrees(atan2(viewM[4].toDouble(), viewM[5].toDouble())).toFloat()
         pcClient.sendHeadPose(pcQuat[0], pcQuat[1], pcQuat[2], pcQuat[3], yawDeg, pitchDeg, rollDeg)
     }
+
+    private fun headLocked() = pcMode == "immersive" && pcLock
 
     private fun connectPc(host: String?) {
         pcConnected = false
@@ -351,15 +379,16 @@ class VrRenderer(
             // O vídeo do PC vai direto para a textura, sem passar pelo paint.
             val bitmap = pcBitmap ?: return
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
+            // Sem suporte a NPOT, mipmap num vídeo 1600x900 deixaria a tela preta.
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
-                GLES20.GL_LINEAR_MIPMAP_LINEAR)
+                if (npot) GLES20.GL_LINEAR_MIPMAP_LINEAR else GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
                 GLES20.GL_LINEAR)
             if (pcTexWidth == bitmap.width && pcTexHeight == bitmap.height)
                 GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
             else GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
             // Mipmaps: menos serrilhado/chiado nas bordas do painel curvo.
-            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+            if (npot) GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
             pcTexWidth = bitmap.width
             pcTexHeight = bitmap.height
             p.dirty = false
@@ -395,7 +424,7 @@ class VrRenderer(
         val listed = if (apps.isEmpty()) apps else Apps.cinema(apps) + apps
         appsPanel = Ui.apps(listed, favorites, filter, appPage, editing, notice)
         pcPanel = Ui.pc(pcStatus, pcConnected, if (editingPcIp) draft else pcIp, accent(), pcMode)
-        pcBar = Ui.pcBar(pcMode) { pcStats }
+        pcBar = Ui.pcBar(pcMode, pcLock, pcMuted) { pcStats }
         panels = fixed + pcBar + menu + settingsPanel + appsPanel + pcPanel
         Panel.sharpness = 1f + cfg.int("sharp") * 0.5f
         val size = cfg["size"] / 100f
@@ -403,14 +432,16 @@ class VrRenderer(
         // Tela plana: monitor confortavel na frente. 360: bem mais largo e
         // envolvente, para a cabeca girar a camera dentro do jogo.
         pcScreenPanel.flat = pcMode == "flat"
-        pcScreenPanel.widthDeg = if (pcMode == "flat") 72f else 112f
+        // Fixa na cabeça precisa caber no campo de visão da lente.
+        pcScreenPanel.widthDeg = if (pcMode == "flat") 72f else if (pcLock) 88f else 112f
         for (p in panels) p.layout(
             when {
-                p === pcScreenPanel -> if (pcMode == "flat") cfg["cinemaSize"] / 90f else 1.15f
+                p === pcScreenPanel -> if (pcMode == "flat") cfg["cinemaSize"] / 90f
+                    else if (pcLock) 1f else 1.15f
                 p === theaterScreen -> cfg["cinemaSize"] / 90f
                 else -> size
             },
-            cfg["distance"], cfg["height"] * 0.12f)
+            cfg["distance"], if (p === pcScreenPanel && headLocked()) 0f else cfg["height"] * 0.12f)
         hit = null
         refresh()
     }
@@ -468,7 +499,11 @@ class VrRenderer(
         }
     }
 
-    private fun dwell() = (cfg[if (targetKey == "web") "dwellWeb" else "dwell"] * 1000).toLong()
+    private fun dwell(): Long {
+        val seconds = cfg[if (targetKey == "web") "dwellWeb" else "dwell"]
+        // No meio do jogo, exige olhar um pouco mais.
+        return (seconds * if (screen == Screen.PC && pcConnected) 1500 else 1000).toLong()
+    }
 
     fun click() {
         val h = hit ?: return
@@ -508,6 +543,17 @@ class VrRenderer(
             id == "pcConnect" -> { connectPc(null); return }
             id == "pcModeFlat" -> { setPcMode("flat"); return }
             id == "pcMode360" -> { setPcMode("immersive"); return }
+            id == "pcLock" -> {
+                pcLock = !pcLock
+                store.edit().putBoolean("pcLock", pcLock).apply()
+                rebuild(); return
+            }
+            id == "pcSound" -> {
+                pcMuted = !pcMuted
+                pcClient.muted = pcMuted
+                store.edit().putBoolean("pcMuted", pcMuted).apply()
+                rebuild(); return
+            }
             id == "pcDisconnect" -> { disconnectPc(); rebuild(); return }
             id == "pcIp" -> {
                 typing = true; editingPcIp = true; editingAddress = false
@@ -552,6 +598,7 @@ class VrRenderer(
                 when {
                     editingPcIp -> {
                         pcIp = draft.trim()
+                        store.edit().putString("pcIp", pcIp).apply()
                         typing = false
                         editingPcIp = false
                         if (pcIp.isNotEmpty()) connectPc(pcIp) else rebuild()
@@ -638,7 +685,12 @@ class VrRenderer(
         appsPanel.visible = screen == Screen.APPS
         pcPanel.visible = screen == Screen.PC && !pcConnected
         pcScreenPanel.visible = screen == Screen.PC && pcConnected
-        pcBar.visible = screen == Screen.PC && pcConnected && !typing
+        if (screen != Screen.PC || !pcConnected || typing) pcBar.visible = false
+        val capture = screen == Screen.PC && pcConnected && !typing
+        if (pcCapturesGamepad && !capture) {
+            activity.runOnUiThread { pcGamepad.reset() }
+        }
+        pcCapturesGamepad = capture
         toolbar.visible = browsing && !theater
         browser.visible = browsing && !theater
         theaterScreen.visible = browsing && theater
@@ -675,7 +727,17 @@ class VrRenderer(
         viewM.copyInto(eyeView)
         eyeView[12] += shiftX
         Matrix.multiplyMM(mvp, 0, projection, 0, eyeView, 0)
-        for (p in panels) if (p.visible) drawPanel(p)
+        val locked = headLocked() && pcScreenPanel.visible
+        if (locked) {
+            Matrix.setIdentityM(headView, 0)
+            headView[12] = shiftX
+            Matrix.multiplyMM(headMvp, 0, projection, 0, headView, 0)
+            drawPanel(pcScreenPanel, headMvp)
+        }
+        for (p in panels) if (p.visible && !(locked && p === pcScreenPanel)) drawPanel(p, mvp)
+
+        // Sem cursor por cima do jogo quando não há botões à vista.
+        if (screen == Screen.PC && pcScreenPanel.visible && !pcBar.visible) return
 
         // Cursor preso à cabeça, na profundidade do que está sendo olhado.
         val d = (hit?.distance ?: 3f) * 0.96f
@@ -700,7 +762,7 @@ class VrRenderer(
         GLES20.glUniform4f(program.uniform("uScene"), flag("stars"), flag("mountains"), flag("grid"), cfg["bright"] / 100f)
     }
 
-    private fun drawPanel(p: Panel) {
+    private fun drawPanel(p: Panel, matrix: FloatArray) {
         val program = if (p.isWeb) webProgram else panelProgram
         program.use()
         setScene(program)
@@ -713,7 +775,7 @@ class VrRenderer(
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, p.texture)
         }
         GLES20.glUniform1i(program.uniform("uTex"), 0)
-        GLES20.glUniformMatrix4fv(program.uniform("uMvp"), 1, false, mvp, 0)
+        GLES20.glUniformMatrix4fv(program.uniform("uMvp"), 1, false, matrix, 0)
         GLES20.glUniform2f(program.uniform("uSize"), p.pw.toFloat(), p.ph.toFloat())
         val b = hit?.takeIf { it.panel === p }?.button
         if (!p.isWeb) {
@@ -721,7 +783,11 @@ class VrRenderer(
             else GLES20.glUniform4f(program.uniform("uHover"), b.rect.left / p.pw, b.rect.top / p.ph,
                 b.rect.right / p.pw, b.rect.bottom / p.ph)
         }
-        GLES20.glUniform1f(program.uniform("uRadius"), if (p.isWeb) 36f else min(p.ph * 0.45f, 56f))
+        GLES20.glUniform1f(program.uniform("uRadius"), when {
+            p === pcScreenPanel -> 12f // cantos quase retos: não corta o HUD do jogo
+            p.isWeb -> 36f
+            else -> min(p.ph * 0.45f, 56f)
+        })
         program.attribute("aPos", p.mesh, 3, 5, 0)
         program.attribute("aUv", p.mesh, 2, 5, 3)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, p.vertexCount)
