@@ -1,6 +1,9 @@
 // Ponte fina entre o QuestVR (Kotlin) e o cliente ALVR (MIT, github.com/alvr-org/ALVR).
 // A lógica fica no Kotlin; aqui só há conversão de tipos.
+#include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/log.h>
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -16,6 +19,19 @@ uint32_t lobbyWidth = 0, lobbyHeight = 0;
 // Pose com que o PC desenhou o último quadro, para corrigir a rotação.
 AlvrViewParams frameViews[2] = {};
 bool hasFrame = false;
+
+// O ALVR (wgpu) cria um contexto OpenGL próprio, e as texturas vivem nele. Por isso a tela
+// também precisa ser desenhada com esse contexto: um GLSurfaceView ficaria preto.
+EGLDisplay display = EGL_NO_DISPLAY;
+EGLContext context = EGL_NO_CONTEXT;
+EGLConfig eglConfig = nullptr;
+EGLSurface windowSurface = EGL_NO_SURFACE;
+ANativeWindow *window = nullptr;
+
+// O wgpu solta o contexto depois de cada operação: chame antes de qualquer comando GL.
+void makeCurrent() {
+    eglMakeCurrent(display, windowSurface, windowSurface, context);
+}
 
 std::string utf(JNIEnv *env, jstring value) {
     const char *chars = env->GetStringUTFChars(value, nullptr);
@@ -70,6 +86,11 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM *javaVm, void *) {
 }
 
 JNI(void, initialize)(JNIEnv *env, jobject, jobject activity, jint width, jint height, jfloat refresh) {
+    // Iniciar duas vezes sem destruir derruba o processo.
+    if (activityRef) {
+        alvr_destroy();
+        env->DeleteGlobalRef(activityRef);
+    }
     activityRef = env->NewGlobalRef(activity);
     alvr_initialize_logging();
     alvr_initialize_android_context((void *) vm, (void *) activityRef);
@@ -86,19 +107,27 @@ JNI(void, initialize)(JNIEnv *env, jobject, jobject activity, jint width, jint h
 }
 
 JNI(void, destroy)(JNIEnv *env, jobject) {
+    if (!activityRef) return;
     alvr_destroy_decoder();
     alvr_destroy();
-    if (activityRef) env->DeleteGlobalRef(activityRef);
+    env->DeleteGlobalRef(activityRef);
     activityRef = nullptr;
 }
 
 JNI(void, resume)(JNIEnv *, jobject) { alvr_resume(); }
 JNI(void, pause)(JNIEnv *, jobject) { alvr_pause(); }
 
-// --- OpenGL (sempre na thread GL) ---
+// --- OpenGL (sempre na mesma thread de desenho) ---
 
 JNI(void, createGraphics)(JNIEnv *, jobject, jint width, jint height) {
-    alvr_initialize_opengl();
+    alvr_initialize_opengl();  // deixa o contexto do ALVR ativo nesta thread
+    display = eglGetCurrentDisplay();
+    context = eglGetCurrentContext();
+    EGLint id = 0, count = 0;
+    eglQueryContext(display, context, EGL_CONFIG_ID, &id);
+    const EGLint attributes[] = {EGL_CONFIG_ID, id, EGL_NONE};
+    eglChooseConfig(display, attributes, &eglConfig, 1, &count);
+
     lobbyWidth = width;
     lobbyHeight = height;
     makeTextures(lobbyTextures, width, height);
@@ -107,18 +136,46 @@ JNI(void, createGraphics)(JNIEnv *, jobject, jint width, jint height) {
     alvr_resume_opengl(width, height, swapchains, 1);
 }
 
-// contextLost: as texturas já morreram junto com o contexto antigo.
-JNI(void, destroyGraphics)(JNIEnv *, jobject, jboolean contextLost) {
+JNI(jboolean, attachWindow)(JNIEnv *env, jobject, jobject surface) {
+    window = ANativeWindow_fromSurface(env, surface);
+    if (!window) return false;
+    EGLint format = 0;
+    eglGetConfigAttrib(display, eglConfig, EGL_NATIVE_VISUAL_ID, &format);
+    ANativeWindow_setBuffersGeometry(window, 0, 0, format);
+    windowSurface = eglCreateWindowSurface(display, eglConfig, window, nullptr);
+    if (windowSurface == EGL_NO_SURFACE) {
+        __android_log_print(ANDROID_LOG_ERROR, "QuestVR", "eglCreateWindowSurface: 0x%x", eglGetError());
+        ANativeWindow_release(window);
+        window = nullptr;
+        return false;
+    }
+    makeCurrent();
+    return true;
+}
+
+JNI(void, detachWindow)(JNIEnv *, jobject) {
+    if (display != EGL_NO_DISPLAY) eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (windowSurface != EGL_NO_SURFACE) eglDestroySurface(display, windowSurface);
+    windowSurface = EGL_NO_SURFACE;
+    if (window) ANativeWindow_release(window);
+    window = nullptr;
+}
+
+JNI(void, bindContext)(JNIEnv *, jobject) { makeCurrent(); }
+
+JNI(void, swap)(JNIEnv *, jobject) {
+    if (windowSurface != EGL_NO_SURFACE) eglSwapBuffers(display, windowSurface);
+}
+
+JNI(void, destroyGraphics)(JNIEnv *, jobject) {
     alvr_destroy_decoder();
     alvr_pause_opengl();
+    makeCurrent();
+    deleteTextures(lobbyTextures);
+    deleteTextures(streamTextures);
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     alvr_destroy_opengl();
-    if (contextLost) {
-        lobbyTextures[0] = lobbyTextures[1] = 0;
-        streamTextures[0] = streamTextures[1] = 0;
-    } else {
-        deleteTextures(lobbyTextures);
-        deleteTextures(streamTextures);
-    }
+    context = EGL_NO_CONTEXT;
     hasFrame = false;
 }
 
@@ -163,6 +220,7 @@ JNI(jstring, settingsJson)(JNIEnv *env, jobject) { return readString(env, alvr_g
 
 // foveation: {centerSizeX, centerSizeY, centerShiftX, centerShiftY, edgeRatioX, edgeRatioY} ou null
 JNI(jintArray, startStream)(JNIEnv *env, jobject, jint width, jint height, jfloatArray foveation) {
+    makeCurrent();
     deleteTextures(streamTextures);
     makeTextures(streamTextures, width, height);
     const uint32_t left = streamTextures[0], right = streamTextures[1];
@@ -195,6 +253,7 @@ JNI(void, stopStream)(JNIEnv *, jobject) {
     hasFrame = false;
     // O ALVR não tem "parar stream": recria o lobby, o que libera o renderizador.
     alvr_pause_opengl();
+    makeCurrent();
     deleteTextures(streamTextures);
     const uint32_t left = lobbyTextures[0], right = lobbyTextures[1];
     const uint32_t *swapchains[2] = {&left, &right};

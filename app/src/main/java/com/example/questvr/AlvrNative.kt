@@ -1,6 +1,7 @@
 package com.example.questvr
 
 import android.app.Activity
+import android.view.Surface
 
 /** Funções de app/src/main/cpp/alvr_jni.cpp (cliente ALVR). */
 object AlvrNative {
@@ -14,9 +15,13 @@ object AlvrNative {
     external fun resume()
     external fun pause()
 
-    // Thread GL
+    // Thread de desenho (o contexto OpenGL é o do ALVR)
     external fun createGraphics(width: Int, height: Int)
-    external fun destroyGraphics(contextLost: Boolean)
+    external fun attachWindow(surface: Surface): Boolean
+    external fun detachWindow()
+    external fun bindContext()
+    external fun swap()
+    external fun destroyGraphics()
     external fun lobbyTextureIds(): IntArray
     external fun pollEvent(): IntArray?
     external fun updateHud()

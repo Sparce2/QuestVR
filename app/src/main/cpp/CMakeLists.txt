@@ -9,4 +9,4 @@ set_target_properties(alvr_client_core PROPERTIES
 
 add_library(questvr_alvr SHARED alvr_jni.cpp)
 target_include_directories(questvr_alvr PRIVATE ${ALVR_DIR}/include)
-target_link_libraries(questvr_alvr alvr_client_core GLESv3 log)
+target_link_libraries(questvr_alvr alvr_client_core EGL GLESv3 android log)

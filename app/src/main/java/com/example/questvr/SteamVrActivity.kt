@@ -1,10 +1,13 @@
 package com.example.questvr
 
 import android.app.Activity
-import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -16,8 +19,15 @@ import kotlin.math.min
 class SteamVrActivity : Activity() {
     private lateinit var tracker: HeadTracker
     private lateinit var controllers: VrControllers
-    private var glView: GLSurfaceView? = null
     private var renderer: SteamRenderer? = null
+    private val drawThread = HandlerThread("questvr-steam-draw")
+    private lateinit var draw: Handler
+    private val frame = object : Runnable {
+        override fun run() {
+            renderer?.drawFrame()
+            draw.post(this)  // o swap já espera o quadro da tela
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,19 +53,35 @@ class SteamVrActivity : Activity() {
         }
         val steam = SteamRenderer(this, Settings(this), pose, controllers, eyeSize)
         renderer = steam
-        glView = GLSurfaceView(this).also {
-            it.setEGLContextClientVersion(3)
-            it.preserveEGLContextOnPause = true
-            it.setRenderer(steam)
-            it.setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> controllers.tap(true)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> controllers.tap(false)
+        drawThread.start()
+        draw = Handler(drawThread.looper)
+
+        val view = SurfaceView(this)
+        view.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                draw.post {
+                    draw.removeCallbacks(frame)
+                    AlvrNative.detachWindow()
+                    steam.resize(w, h)
+                    if (steam.attach(holder.surface)) draw.post(frame)
                 }
-                true
             }
-            setContentView(it)
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) = onDrawThread {
+                draw.removeCallbacks(frame)
+                AlvrNative.detachWindow()
+            }
+        })
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> controllers.tap(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> controllers.tap(false)
+            }
+            true
         }
+        setContentView(view)
         hideBars()
         Toast.makeText(this, "No PC, abra o ALVR e clique em Trust neste aparelho.",
             Toast.LENGTH_LONG).show()
@@ -74,32 +100,39 @@ class SteamVrActivity : Activity() {
         if (hasFocus) hideBars()
     }
 
+    /** Roda na thread de desenho e espera terminar. */
+    private fun onDrawThread(block: () -> Unit) {
+        val done = CountDownLatch(1)
+        draw.post { block(); done.countDown() }
+        done.await(2, TimeUnit.SECONDS)
+    }
+
     override fun onResume() {
         super.onResume()
-        val view = glView ?: return
+        if (renderer == null) return
         tracker.start()
-        view.onResume()
         AlvrNative.resume()
     }
 
     override fun onPause() {
-        glView?.let { view ->
+        if (renderer != null) {
             controllers.releaseAll()
             AlvrNative.pause()
-            if (isFinishing) {
-                // Os recursos de vídeo precisam ser liberados na thread GL.
-                val done = CountDownLatch(1)
-                view.queueEvent { renderer?.release(); done.countDown() }
-                done.await(1, TimeUnit.SECONDS)
-            }
-            view.onPause()
             tracker.stop()
         }
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (glView != null && isFinishing) AlvrNative.destroy()
+        if (renderer != null) {
+            onDrawThread {
+                draw.removeCallbacks(frame)
+                renderer?.release()
+                AlvrNative.detachWindow()
+            }
+            drawThread.quitSafely()
+            AlvrNative.destroy()
+        }
         super.onDestroy()
     }
 

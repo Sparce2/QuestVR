@@ -1,6 +1,7 @@
 package com.example.questvr
 
 import android.app.Activity
+import android.content.Intent
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +24,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReport.take(this)?.let { report ->
+            startActivity(Intent(this, CrashActivity::class.java).putExtra("report", report))
+            finish()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -67,6 +73,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!::renderer.isInitialized) return
         hideSystemBars()
         tracker.start()
         glView.onResume()
@@ -76,6 +83,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (!::renderer.isInitialized) return super.onPause()
         renderer.pcGamepad.reset()
         renderer.pauseAudio(true)
         web.pause()
@@ -85,6 +93,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (!::renderer.isInitialized) return super.onDestroy()
         renderer.shutdownPc()
         web.destroy()
         super.onDestroy()

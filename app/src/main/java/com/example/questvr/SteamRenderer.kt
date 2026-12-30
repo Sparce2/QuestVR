@@ -2,12 +2,10 @@ package com.example.questvr
 
 import android.app.Activity
 import android.opengl.GLES30
-import android.opengl.GLSurfaceView
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Surface
 import org.json.JSONObject
-import javax.microedition.khronos.egl.EGLConfig
-import javax.microedition.khronos.opengles.GL10
 import kotlin.concurrent.thread
 import kotlin.math.atan
 import kotlin.math.tan
@@ -19,7 +17,7 @@ class SteamRenderer(
     private val pose: VrPose,
     private val controllers: VrControllers,
     private val eyeSize: Int
-) : GLSurfaceView.Renderer {
+) {
     private lateinit var lens: Program
     private val quad = floats(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
     private val metrics = DisplayMetrics()
@@ -39,30 +37,33 @@ class SteamRenderer(
     private val fov = floatArrayOf(-half, half, half, -half)
     private val ipd = 0.063f
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        lens = Program(Shaders.LENS_VS, Shaders.LENS_FS)
-        if (graphics) {
-            stopTracking()
-            AlvrNative.destroyGraphics(true)
+    /** Todos os métodos abaixo rodam na mesma thread de desenho. */
+    fun attach(surface: Surface): Boolean {
+        if (!graphics) {
+            AlvrNative.createGraphics(eyeSize, eyeSize)
+            graphics = true
+            lobby = AlvrNative.lobbyTextureIds()
         }
-        AlvrNative.createGraphics(eyeSize, eyeSize)
-        graphics = true
-        lobby = AlvrNative.lobbyTextureIds()
+        if (!AlvrNative.attachWindow(surface)) return false
+        if (!::lens.isInitialized) lens = Program(Shaders.LENS_VS, Shaders.LENS_FS)
+        return true
     }
 
-    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
+    fun resize(w: Int, h: Int) {
         width = w
         height = h
         @Suppress("DEPRECATION")
         activity.windowManager.defaultDisplay.getRealMetrics(metrics)
     }
 
-    override fun onDrawFrame(gl: GL10?) {
+    fun drawFrame() {
         handleEvents()
         pose.read(head)
         if (streaming && AlvrNative.renderStream(head, fov)) showingStream = true
         else if (!streaming) AlvrNative.renderLobby(head, fov, ipd)
+        AlvrNative.bindContext()
         drawLenses(if (showingStream) stream else lobby)
+        AlvrNative.swap()
     }
 
     private fun handleEvents() {
@@ -171,11 +172,11 @@ class SteamRenderer(
         trackingThread = null
     }
 
-    /** Chame na thread GL antes de fechar a tela. */
+    /** Chame na thread de desenho antes de fechar a tela. */
     fun release() {
         stopTracking()
         streaming = false
-        if (graphics) AlvrNative.destroyGraphics(false)
+        if (graphics) AlvrNative.destroyGraphics()
         graphics = false
     }
 
@@ -183,6 +184,9 @@ class SteamRenderer(
         val halfW = width / metrics.xdpi * 25.4f / 2
         val h = height / metrics.ydpi * 25.4f
         // O ALVR mexe no estado do OpenGL: devolve tudo ao padrão.
+        // O wgpu conta com o VAO dele continuar ligado: guarda e devolve.
+        val vao = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_VERTEX_ARRAY_BINDING, vao, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glBindVertexArray(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -211,5 +215,6 @@ class SteamRenderer(
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[eye])
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         }
+        GLES30.glBindVertexArray(vao[0])
     }
 }

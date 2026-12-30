@@ -44,3 +44,47 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with: { name: QuestVR-debug, path: app/build/outputs/apk/debug/*.apk }
+
+  emulador:
+    # Abre o app de verdade (x86_64) para pegar fechamentos antes de chegar no celular.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: alvr
+        with:
+          path: app/alvr
+          key: alvr-client-v20.14.1-x86_64-1
+      - uses: actions/checkout@v4
+        if: steps.alvr.outputs.cache-hit != 'true'
+        with: { repository: alvr-org/ALVR, ref: v20.14.1, path: alvr-src, submodules: true }
+      - name: Compilar o cliente ALVR (x86_64)
+        if: steps.alvr.outputs.cache-hit != 'true'
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+          cargo install cbindgen --locked
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          (cd alvr-src && cargo xtask build-client-lib --release --all-targets)
+          mkdir -p app/alvr/x86_64 app/alvr/include
+          out=alvr-src/build/alvr_client_core
+          cp "$out/x86_64/libalvr_client_core.so" app/alvr/x86_64/
+          cp "$out/alvr_client_core.h" app/alvr/include/
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - run: gradle assembleDebug -PtestAbi=x86_64
+      - name: Liberar o KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: pip install pillow
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash .github/scripts_smoke.sh
