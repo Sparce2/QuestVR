@@ -42,6 +42,15 @@ class SteamVrActivity : Activity() {
         @Suppress("DEPRECATION")
         display.getRealSize(size)
         val eyeSize = min(size.x, size.y)
+        // Os desenhos do ALVR exigem OpenGL ES 3.1; sem isso o processo seria abortado.
+        val gles = getSystemService(android.app.ActivityManager::class.java)
+            .deviceConfigurationInfo.reqGlEsVersion
+        if (gles < 0x30001) {
+            Toast.makeText(this, "Este aparelho não tem OpenGL ES 3.1, exigido pelo modo SteamVR.",
+                Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         try {
             @Suppress("DEPRECATION")
             AlvrNative.initialize(this, eyeSize, eyeSize, display.refreshRate.coerceIn(60f, 90f))
