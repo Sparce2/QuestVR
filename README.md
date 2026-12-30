@@ -98,3 +98,13 @@ da ZEISS. `screenToLensMm`, `k1`, `k2` e `eyeTan` estão em VrRenderer.kt.
 
 ## Jogo
 O botão **▶ Jogo** do dock abre o Cidade em Conflito (cópia em `app/src/main/assets/game`).
+
+## Jogos incluídos
+
+- **Cidade em Conflito** (`app/src/main/assets/game`): tiro em VR.
+- **Mundo de Blocos** (`app/src/main/assets/mundo`): cópia de Sparce2/Mundo-de-blocos; `vr.js` acrescenta
+  tela dupla, giroscópio e controle PS4 sem alterar o `index.html`.
+
+Mundo de Blocos no PS4: analógicos andar/virar, R2 quebrar/bater, L2 colocar/usar, L1/R1 trocar item,
+✕ pular (duas vezes voa no criativo), ○ descer, □ inventário, △ voar (criativo) ou escudo,
+L3 correr, R3 centralizar, OPTIONS pausa, SHARE + direcional ajusta as lentes.

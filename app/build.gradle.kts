@@ -10,8 +10,8 @@ android {
         applicationId = "com.example.questvr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0.1"
+        versionCode = 13
+        versionName = "1.1"
         // O cliente ALVR é compilado só para 64 bits.
         // -PtestAbi=x86_64 gera o APK do teste em emulador.
         ndk { abiFilters += (project.findProperty("testAbi") as String?) ?: "arm64-v8a" }

@@ -18,17 +18,20 @@ import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.max
 
-/** Roda o jogo Cidade em Conflito (assets/game) em tela cheia, já em modo VR. */
+/** Roda os jogos de assets (Cidade em Conflito e Mundo de Blocos) em tela cheia, já em modo VR. */
 class GameActivity : Activity() {
-    private companion object {
-        const val HOST = "appassets.androidplatform.net"
+    companion object {
+        /** Pasta do jogo dentro de assets: "game" (tiro) ou "mundo" (blocos). */
+        const val EXTRA_GAME = "jogo"
+        private const val HOST = "appassets.androidplatform.net"
         /** Controle "virtual" no formato padrão da Gamepad API, alimentado pelo Android. */
-        const val SHIM = "<script>window.__pad={connected:false,axes:[0,0,0,0]," +
+        private const val SHIM = "<script>window.__pad={connected:false,axes:[0,0,0,0]," +
             "buttons:Array.from({length:17},function(){return{pressed:false,value:0}})};" +
             "navigator.getGamepads=function(){return[window.__pad]};</script>"
     }
 
     private lateinit var web: WebView
+    private var game = "game"
     private val keys = BooleanArray(17)
     private val axes = FloatArray(4)
     private var hatX = 0f
@@ -41,6 +44,7 @@ class GameActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setSustainedPerformanceMode(Settings(this).on("sustain"))
+        if (intent.getStringExtra(EXTRA_GAME) == "mundo") game = "mundo"
         web = WebView(this)
         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.settings.apply {
@@ -57,7 +61,7 @@ class GameActivity : Activity() {
                 val path = url.path?.removePrefix("/") ?: return null
                 return try {
                     var stream = assets.open(path)
-                    if (path == "game/index.html") {
+                    if (path == "$game/index.html") {
                         val html = stream.bufferedReader().use { it.readText() }
                         stream = ByteArrayInputStream(html.replaceFirst("<head>", "<head><script>window.APP_CFG=${Settings(this@GameActivity).gameConfig()};</script>$SHIM").toByteArray())
                     }
@@ -77,12 +81,15 @@ class GameActivity : Activity() {
                 request.url.host != HOST
 
             override fun onPageFinished(view: WebView, url: String) {
-                view.evaluateJavascript(
-                    "setTimeout(function(){document.getElementById('btnVR').click()},500)", null)
+                // O tiro já tem modo VR; o de blocos recebe o nosso depois que o jogo carrega.
+                val start = if (game == "mundo")
+                    "if(!window.VR){var s=document.createElement('script');s.src='vr.js';document.body.appendChild(s)}"
+                else "setTimeout(function(){document.getElementById('btnVR').click()},500)"
+                view.evaluateJavascript(start, null)
             }
         }
         setContentView(web)
-        web.loadUrl("https://$HOST/game/index.html")
+        web.loadUrl("https://$HOST/$game/index.html")
     }
 
     @Suppress("DEPRECATION")
@@ -100,6 +107,8 @@ class GameActivity : Activity() {
     }
 
     override fun onPause() {
+        // O jogo de blocos salva de 15 em 15 s; salva também ao sair.
+        if (game == "mundo") web.evaluateJavascript("window.__v9&&window.__v9.autoSave()", null)
         web.onPause()
         super.onPause()
     }

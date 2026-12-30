@@ -580,8 +580,9 @@ class VrRenderer(
             }
             id == "browser" -> { show(Screen.BROWSER); return }
             id == "settings" -> { show(Screen.SETTINGS); return }
-            id == "game" -> activity.runOnUiThread {
-                activity.startActivity(Intent(activity, GameActivity::class.java))
+            id == "game" || id == "mundo" -> activity.runOnUiThread {
+                activity.startActivity(Intent(activity, GameActivity::class.java)
+                    .putExtra(GameActivity.EXTRA_GAME, id))
             }
             id == "exit" -> activity.runOnUiThread { activity.finish() }
             id == "reset" -> { cfg.reset(); applyAll(); return }

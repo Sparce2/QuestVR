@@ -56,12 +56,13 @@ object Ui {
             c.drawText(fps(), 230f, 144f, p)
         }
         fun card(id: String, x: Float, label: String, sub: String, icon: String, color: Int) =
-            panel.buttons.add(Button(id, RectF(x, 180f, x + 220, 640f), label, icon, sub, color))
-        card("browser", 30f, "Navegador", "Pesquise e\nnavegue em 360°", "globe", Color.rgb(20, 120, 230))
-        card("game", 260f, "Jogo", "Cidade em\nConflito · PS4", "game", Color.rgb(235, 110, 35))
-        card("apps", 490f, "Meus apps", "Apps e jogos\ndo celular", "menu", Color.rgb(30, 160, 100))
-        card("pc", 720f, "PC", "Jogue os jogos\ndo seu PC no VR", "pc", Color.rgb(0, 170, 200))
-        card("settings", 950f, "Ajustes", "Tela, controle\ne muito mais", "settings", Color.rgb(125, 75, 220))
+            panel.buttons.add(Button(id, RectF(x, 180f, x + 185, 640f), label, icon, sub, color))
+        card("browser", 25f, "Navegar", "Internet\nem 360°", "globe", Color.rgb(20, 120, 230))
+        card("game", 218f, "Tiro", "Cidade em\nConflito", "game", Color.rgb(235, 110, 35))
+        card("mundo", 411f, "Blocos", "Mundo de\nBlocos", "cube", Color.rgb(120, 150, 40))
+        card("apps", 604f, "Apps", "Do seu\ncelular", "menu", Color.rgb(30, 160, 100))
+        card("pc", 797f, "PC", "Jogos do\ncomputador", "pc", Color.rgb(0, 170, 200))
+        card("settings", 990f, "Ajustes", "Tela e\ncontrole", "settings", Color.rgb(125, 75, 220))
         panel.buttons.add(Button("recenter", RectF(250f, 680f, 580f, 765f), "Recentralizar"))
         panel.buttons.add(Button("exit", RectF(620f, 680f, 950f, 765f), "Sair do app"))
     }

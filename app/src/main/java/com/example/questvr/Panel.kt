@@ -230,6 +230,11 @@ class Panel(
                 c.drawCircle(x + .55f * s, y - .15f * s, s * .1f, p)
                 c.drawCircle(x + .9f * s, y + .2f * s, s * .1f, p)
             }
+            "cube" -> {
+                line(0f, -1.2f, 1.05f, -.6f, 0f, 0f, -1.05f, -.6f, 0f, -1.2f)
+                line(-1.05f, -.6f, -1.05f, .65f, 0f, 1.25f, 1.05f, .65f, 1.05f, -.6f)
+                line(0f, 0f, 0f, 1.25f)
+            }
             "pc" -> {
                 c.drawRoundRect(x - 1.3f * s, y - .9f * s, x + 1.3f * s, y + .55f * s, s * .18f, s * .18f, p)
                 line(0f, .55f, 0f, 1.05f)
