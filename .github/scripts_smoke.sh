@@ -13,10 +13,10 @@ open_screen() {
   if adb shell pidof $P >/dev/null; then echo "== $1: continua aberto"; else echo "== $1: FECHOU"; fail=1; fi
   adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "$1" || { echo "== $1: NÃO está na tela"; fail=1; }
   if adb logcat -d | grep -qE "UnsatisfiedLinkError.*(alvr|questvr)|NoClassDefFoundError: com\.example"; then echo "== $1: biblioteca não carregou"; fail=1; fi
-  adb logcat -d | grep -E "ALVR|QuestVR|AndroidRuntime|FATAL|Fatal signal|panic|DEBUG  *:|questvr|libEGL" | tail -120
+  adb logcat -d | grep -E "chromium|ALVR|QuestVR|AndroidRuntime|FATAL|Fatal signal|panic|DEBUG  *:|questvr|libEGL" | tail -120
   if [ "$1" = GameActivity ]; then sleep 30; fi
-  adb exec-out screencap -p > /tmp/$1.png
-  python3 - $1 <<'PY'
+  n=$1${2: -5}; n=${n// /}; adb exec-out screencap -p > /tmp/$n.png
+  python3 - $n <<'PY'
 import sys, io, base64
 from PIL import Image
 im = Image.open(f"/tmp/{sys.argv[1]}.png").convert("RGB")
@@ -28,6 +28,7 @@ PY
 open_screen MainActivity
 open_screen SteamVrActivity
 open_screen GameActivity "--es jogo mundo"
+open_screen GameActivity "--es jogo game"
 # Sair e voltar (o Android recria a tela) e abrir de novo no mesmo processo.
 adb shell input keyevent HOME; sleep 3
 adb shell am start -n $P/.SteamVrActivity; sleep 8
@@ -35,5 +36,5 @@ adb shell input keyevent BACK; sleep 5
 adb shell am start -n $P/.SteamVrActivity; sleep 8
 if adb shell pidof $P >/dev/null; then echo "== voltar/reabrir: ok"; else echo "== voltar/reabrir: FECHOU"; fail=1; fi
 if adb logcat -d | grep -qE "FATAL EXCEPTION|Fatal signal"; then fail=1; fi
-adb logcat -d | grep -E "ALVR|QuestVR|E AndroidRuntime|FATAL|Fatal signal|panic" | tail -60
+adb logcat -d | grep -E "chromium|ALVR|QuestVR|E AndroidRuntime|FATAL|Fatal signal|panic" | tail -60
 exit $fail
