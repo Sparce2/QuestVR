@@ -10,6 +10,8 @@ open_screen() {
   adb shell am start -W -n $P/.$1
   sleep 25
   if adb shell pidof $P >/dev/null; then echo "== $1: continua aberto"; else echo "== $1: FECHOU"; fail=1; fi
+  adb shell dumpsys activity activities | grep -E "ResumedActivity" | grep -q "$1" || { echo "== $1: NÃO está na tela"; fail=1; }
+  if adb logcat -d | grep -qE "UnsatisfiedLinkError|NoClassDefFoundError: com.example"; then echo "== $1: biblioteca não carregou"; fail=1; fi
   adb logcat -d | grep -E "ALVR|QuestVR|AndroidRuntime|FATAL|Fatal signal|panic|DEBUG  *:|questvr|libEGL" | tail -120
   adb exec-out screencap -p > /tmp/$1.png
   python3 - $1 <<'PY'
@@ -29,5 +31,6 @@ adb shell am start -n $P/.SteamVrActivity; sleep 8
 adb shell input keyevent BACK; sleep 5
 adb shell am start -n $P/.SteamVrActivity; sleep 8
 if adb shell pidof $P >/dev/null; then echo "== voltar/reabrir: ok"; else echo "== voltar/reabrir: FECHOU"; fail=1; fi
-adb logcat -d | grep -E "AndroidRuntime|FATAL|Fatal signal|panic" | tail -40
+if adb logcat -d | grep -qE "FATAL EXCEPTION|Fatal signal"; then fail=1; fi
+adb logcat -d | grep -E "ALVR|QuestVR|E AndroidRuntime|FATAL|Fatal signal|panic" | tail -60
 exit $fail

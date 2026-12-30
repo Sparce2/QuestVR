@@ -45,7 +45,9 @@ class SteamVrActivity : Activity() {
         try {
             @Suppress("DEPRECATION")
             AlvrNative.initialize(this, eyeSize, eyeSize, display.refreshRate.coerceIn(60f, 90f))
-        } catch (e: UnsatisfiedLinkError) {
+        } catch (e: LinkageError) {
+            // Na segunda tentativa o Java lança NoClassDefFoundError em vez de UnsatisfiedLinkError.
+            android.util.Log.e("QuestVR", "Falha ao carregar o ALVR", e)
             Toast.makeText(this, "Este aparelho não é compatível com o modo SteamVR.",
                 Toast.LENGTH_LONG).show()
             finish()
