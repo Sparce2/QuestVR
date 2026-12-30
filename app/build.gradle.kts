@@ -20,6 +20,8 @@ android {
     externalNativeBuild {
         cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
     }
+    // Sem SONAME, o Gradle não empacota a biblioteca do ALVR sozinho.
+    sourceSets["main"].jniLibs.srcDir("alvr")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
